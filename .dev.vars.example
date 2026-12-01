@@ -1,0 +1,7 @@
+# Copie para `.dev.vars` e preencha. Nunca versione o `.dev.vars`.
+# Em producao os mesmos nomes vao por `wrangler secret put NOME`.
+
+TELEGRAM_BOT_TOKEN=000000000:cole-o-token-do-botfather
+TELEGRAM_WEBHOOK_SECRET=gere-32-bytes-aleatorios-em-hex
+APP_TOKEN=sua-senha-unica-do-pwa
+COOKIE_KEY=outros-32-bytes-aleatorios-em-hex

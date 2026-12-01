@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "habitos",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+
+  // PWA servido pelo mesmo Worker. `run_worker_first` e obrigatorio: sem ele o
+  // Cloudflare serve `index.html` direto da borda e a checagem de cookie do
+  // Worker nunca roda.
+  "assets": {
+    "directory": "./pwa",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  // Conta real (criado com `wrangler d1 create habitos`). Local e remoto usam
+  // este mesmo bloco; `--local` simplesmente ignora o id.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "habitos",
+      "database_id": "2c03bc48-d609-498b-b488-2cb1f6cfb28e",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Nada secreto aqui. Segredos ficam em `wrangler secret put` (producao) e
+  // em `.dev.vars` (local).
+  "vars": {
+    "TIMEZONE": "America/Sao_Paulo",
+    "WATER_TARGET": "2500"
+  },
+
+  // Cron do Cloudflare roda SEMPRE em UTC: 12:00..23:00 UTC = 09:00..20:00 em
+  // America/Sao_Paulo (UTC-3, sem horario de verao).
+  //
+  // Fica DESLIGADO de proposito: os horarios dos lembretes vao mudar antes da
+  // fase 2, e um deploy com isto ligado comecaria a disparar a grade antiga.
+  // "triggers": { "crons": ["0 12-23 * * *"] },
+
+  "observability": {
+    "enabled": true
+  }
+}

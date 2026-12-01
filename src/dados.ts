@@ -1,0 +1,544 @@
+/**
+ * Acesso ao D1. Toda escrita e idempotente; toda leitura de historico filtra
+ * `deleted_at is null`.
+ *
+ * Os timestamps aqui sao SEMPRE epoch em segundos, igual ao `unixepoch()`.
+ */
+
+import type { Env } from "./env";
+import { agoraSeg, partesLocais } from "./tempo";
+import { novoId } from "./ids";
+
+export interface Config {
+  timezone: string;
+  tg_chat_id: string | null;
+}
+
+export interface Checkin {
+  id: string;
+  reminder_id: string | null;
+  habit_id: string;
+  local_date: string;
+  slot: string | null;
+  step: number;
+  parent_id: string | null;
+  due_at: number;
+  sent_at: number | null;
+  tg_message_id: number | null;
+  answer: string | null;
+  answered_at: number | null;
+  answered_via: string | null;
+  // vindos do join com reminder
+  prompt: string | null;
+  additive: number;
+  kind: string;
+  follow_up_minutes: number | null;
+}
+
+export interface Reminder {
+  id: string;
+  habit_id: string;
+  prompt: string;
+  slot: string;
+  kind: string;
+  follow_up_minutes: number | null;
+  additive: number;
+}
+
+const SELECT_CHECKIN = `
+  select c.*,
+         r.prompt            as prompt,
+         coalesce(r.additive, 0) as additive,
+         coalesce(r.kind, 'simple') as kind,
+         r.follow_up_minutes as follow_up_minutes
+    from checkin c
+    left join reminder r on r.id = c.reminder_id
+`;
+
+export async function carregarConfig(env: Env): Promise<Config | null> {
+  return env.DB.prepare(
+    "select timezone, tg_chat_id from settings where id = 1"
+  ).first<Config>();
+}
+
+export async function vincularChat(env: Env, chatId: string): Promise<void> {
+  await env.DB.prepare("update settings set tg_chat_id = ? where id = 1")
+    .bind(chatId)
+    .run();
+}
+
+export async function carregarCheckin(env: Env, id: string): Promise<Checkin | null> {
+  return env.DB.prepare(`${SELECT_CHECKIN} where c.id = ?`).bind(id).first<Checkin>();
+}
+
+export async function criarCheckin(
+  env: Env,
+  p: {
+    reminderId: string | null;
+    habitId: string;
+    localDate: string;
+    slot: string | null;
+    step: number;
+    parentId: string | null;
+    dueAt: number;
+  }
+): Promise<string> {
+  const id = novoId("chk");
+  await env.DB.prepare(
+    `insert into checkin
+       (id, reminder_id, habit_id, local_date, slot, step, parent_id, due_at,
+        sent_at, answer, answered_at, answered_via)
+     values (?, ?, ?, ?, ?, ?, ?, ?, null, null, null, null)`
+  )
+    .bind(id, p.reminderId, p.habitId, p.localDate, p.slot, p.step, p.parentId, p.dueAt)
+    .run();
+  return id;
+}
+
+/**
+ * A trava contra toque duplo. O `where answered_at is null` faz o proprio
+ * UPDATE decidir: se outra execucao ja respondeu, zero linhas mudam.
+ */
+export async function reivindicarCheckin(
+  env: Env,
+  id: string,
+  resposta: string,
+  origem: string
+): Promise<boolean> {
+  const r = await env.DB.prepare(
+    `update checkin
+        set answer = ?, answered_at = ?, answered_via = ?
+      where id = ? and answered_at is null`
+  )
+    .bind(resposta, agoraSeg(), origem, id)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export async function marcarEnviado(
+  env: Env,
+  id: string,
+  messageId: number
+): Promise<void> {
+  await env.DB.prepare(
+    "update checkin set sent_at = ?, tg_message_id = ? where id = ?"
+  )
+    .bind(agoraSeg(), messageId, id)
+    .run();
+}
+
+/** Fila do passo 2 (e de qualquer check-in criado e ainda nao enviado). */
+export async function devidos(env: Env, limite = 10): Promise<Checkin[]> {
+  const r = await env.DB.prepare(
+    `${SELECT_CHECKIN} where c.sent_at is null and c.due_at <= ? order by c.due_at limit ?`
+  )
+    .bind(agoraSeg(), limite)
+    .all<Checkin>();
+  return r.results;
+}
+
+export async function primeiraReminder(
+  env: Env,
+  habitId: string
+): Promise<Reminder | null> {
+  return env.DB.prepare(
+    `select id, habit_id, prompt, slot, kind, follow_up_minutes, additive
+       from reminder
+      where habit_id = ? and active = 1
+      order by slot
+      limit 1`
+  )
+    .bind(habitId)
+    .first<Reminder>();
+}
+
+export interface NovoEvento {
+  habitId: string;
+  valor: number;
+  ocorridoEm?: number;
+  origem: string;
+  chave: string;
+  sessaoId?: string | null;
+  nota?: string | null;
+}
+
+const SQL_EVENTO = `
+  insert into event
+    (id, habit_id, value, occurred_at, local_date, local_hour,
+     session_id, source_id, idempotency_key, note)
+  values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+/** Sem RETURNING: usado dentro de `batch`. */
+export function eventoStmt(env: Env, e: NovoEvento) {
+  const ocorrido = e.ocorridoEm ?? agoraSeg();
+  const p = partesLocais(ocorrido, env.TIMEZONE);
+  return env.DB.prepare(`${SQL_EVENTO} on conflict(idempotency_key) do nothing`).bind(
+    novoId("evt"),
+    e.habitId,
+    e.valor,
+    ocorrido,
+    p.data,
+    p.hora,
+    e.sessaoId ?? null,
+    e.origem,
+    e.chave,
+    e.nota ?? null
+  );
+}
+
+/** Retorna o id criado, ou `null` quando a chave ja existia (duplicata). */
+export async function inserirEvento(
+  env: Env,
+  e: NovoEvento
+): Promise<string | null> {
+  const ocorrido = e.ocorridoEm ?? agoraSeg();
+  const p = partesLocais(ocorrido, env.TIMEZONE);
+  const row = await env.DB.prepare(
+    `${SQL_EVENTO} on conflict(idempotency_key) do nothing returning id`
+  )
+    .bind(
+      novoId("evt"),
+      e.habitId,
+      e.valor,
+      ocorrido,
+      p.data,
+      p.hora,
+      e.sessaoId ?? null,
+      e.origem,
+      e.chave,
+      e.nota ?? null
+    )
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+export async function totalHoje(
+  env: Env,
+  habitId: string,
+  localDate: string
+): Promise<number> {
+  const row = await env.DB.prepare(
+    `select coalesce(sum(value), 0) as total
+       from event
+      where habit_id = ? and local_date = ? and deleted_at is null`
+  )
+    .bind(habitId, localDate)
+    .first<{ total: number }>();
+  return Number(row?.total ?? 0);
+}
+
+export interface ResumoDia {
+  agua: number;
+  bikeMin: number;
+  bikeKm: number;
+  sessoes: number;
+  slots: Array<{
+    slot: string;
+    answer: string | null;
+    answered_at: number | null;
+    sent_at: number | null;
+  }>;
+}
+
+export async function resumoDoDia(env: Env, localDate: string): Promise<ResumoDia> {
+  const [agua, bikeMin, bikeKm, sessoes, slots] = await Promise.all([
+    totalHoje(env, "water", localDate),
+    totalHoje(env, "bike_min", localDate),
+    totalHoje(env, "bike_km", localDate),
+    env.DB.prepare(
+      `select count(distinct session_id) as n
+         from event
+        where habit_id = 'bike_min' and local_date = ? and deleted_at is null`
+    )
+      .bind(localDate)
+      .first<{ n: number }>(),
+    env.DB.prepare(
+      `select slot, answer, answered_at, sent_at
+         from checkin
+        where local_date = ? and habit_id = 'water' and slot is not null
+        order by slot`
+    )
+      .bind(localDate)
+      .all<{
+        slot: string;
+        answer: string | null;
+        answered_at: number | null;
+        sent_at: number | null;
+      }>(),
+  ]);
+
+  return {
+    agua,
+    bikeMin,
+    bikeKm,
+    sessoes: Number(sessoes?.n ?? 0),
+    slots: slots.results,
+  };
+}
+
+export interface EventoResumo {
+  id: string;
+  habit_id: string;
+  value: number;
+  occurred_at: number;
+  local_date: string;
+}
+
+export async function ultimoEvento(env: Env): Promise<EventoResumo | null> {
+  return env.DB.prepare(
+    `select id, habit_id, value, occurred_at, local_date
+       from event
+      where deleted_at is null
+      order by occurred_at desc, created_at desc
+      limit 1`
+  ).first<EventoResumo>();
+}
+
+export async function apagarEvento(env: Env, id: string): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "update event set deleted_at = ? where id = ? and deleted_at is null"
+  )
+    .bind(agoraSeg(), id)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export async function restaurarEvento(env: Env, id: string): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "update event set deleted_at = null where id = ? and deleted_at is not null"
+  )
+    .bind(id)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export interface Pendente {
+  chat_id: string;
+  checkin_id: string;
+  kind: string;
+  created_at: number;
+}
+
+export async function pendente(env: Env, chatId: string): Promise<Pendente | null> {
+  return env.DB.prepare("select * from pending_input where chat_id = ?")
+    .bind(chatId)
+    .first<Pendente>();
+}
+
+export async function salvarPendente(
+  env: Env,
+  chatId: string,
+  checkinId: string,
+  kind: string
+): Promise<void> {
+  await env.DB.prepare(
+    `insert into pending_input (chat_id, checkin_id, kind, created_at)
+     values (?, ?, ?, ?)
+     on conflict(chat_id) do update set
+       checkin_id = excluded.checkin_id,
+       kind = excluded.kind,
+       created_at = excluded.created_at`
+  )
+    .bind(chatId, checkinId, kind, agoraSeg())
+    .run();
+}
+
+export async function limparPendente(env: Env, chatId: string): Promise<void> {
+  await env.DB.prepare("delete from pending_input where chat_id = ?").bind(chatId).run();
+}
+
+export interface Habito {
+  id: string;
+  label: string;
+  unit: string;
+}
+
+export async function carregarHabito(
+  env: Env,
+  id: string
+): Promise<Habito | null> {
+  return env.DB.prepare("select id, label, unit from habit where id = ?")
+    .bind(id)
+    .first<Habito>();
+}
+
+/**
+ * Desfaz o claim quando a gravacao do evento falhou. Sem isso, o check-in
+ * ficaria marcado como respondido e a reentrega do Telegram nao gravaria nada.
+ */
+export async function devolverCheckin(env: Env, id: string): Promise<void> {
+  await env.DB.prepare(
+    `update checkin
+        set answer = null, answered_at = null, answered_via = null
+      where id = ?`
+  )
+    .bind(id)
+    .run();
+}
+
+// -----------------------------------------------------------------------------
+// Scheduler (fase 2)
+// -----------------------------------------------------------------------------
+
+export interface ReminderDoSlot {
+  id: string;
+  habit_id: string;
+  slot: string;
+  prompt: string;
+  kind: string;
+  follow_up_minutes: number | null;
+  cooldown_minutes: number;
+  max_skips: number;
+  additive: number;
+  habit_active: number;
+}
+
+export async function lembretesDoSlot(
+  env: Env,
+  slot: string,
+  dia: number
+): Promise<ReminderDoSlot[]> {
+  const r = await env.DB.prepare(
+    `select r.id, r.habit_id, r.slot, r.prompt, r.kind, r.follow_up_minutes,
+            r.cooldown_minutes, r.max_skips, coalesce(r.additive, 0) as additive,
+            h.active as habit_active
+       from reminder r
+       join habit h on h.id = r.habit_id
+      where r.active = 1
+        and r.slot = ?
+        and instr(r.weekdays, ?) > 0
+      order by h.sort_order, r.slot`
+  )
+    .bind(slot, String(dia))
+    .all<ReminderDoSlot>();
+  return r.results;
+}
+
+export async function logDoSlot(
+  env: Env,
+  reminderId: string,
+  localDate: string,
+  slot: string
+): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "select 1 as existe from reminder_log where reminder_id = ? and local_date = ? and slot = ?"
+  )
+    .bind(reminderId, localDate, slot)
+    .first<{ existe: number }>();
+  return Boolean(row);
+}
+
+export async function registrarLog(
+  env: Env,
+  p: {
+    reminderId: string;
+    localDate: string;
+    slot: string;
+    status: "sent" | "skipped";
+    reason: string;
+    gapMinutes: number | null;
+  }
+): Promise<void> {
+  await env.DB.prepare(
+    `insert into reminder_log
+       (id, reminder_id, local_date, slot, status, reason, gap_minutes)
+     values (?, ?, ?, ?, ?, ?, ?)
+     on conflict do nothing`
+  )
+    .bind(
+      novoId("log"),
+      p.reminderId,
+      p.localDate,
+      p.slot,
+      p.status,
+      p.reason,
+      p.gapMinutes
+    )
+    .run();
+}
+
+/**
+ * Quantos slots seguidos do habito foram pulados por cooldown. A contagem e
+ * por HABITO, nao por `reminder`: cada slot de agua e uma linha diferente em
+ * `reminder`, entao contar por reminder nunca acharia dois pulos seguidos.
+ */
+export async function pulosConsecutivos(env: Env, habitId: string): Promise<number> {
+  const r = await env.DB.prepare(
+    `select l.status, l.reason
+       from reminder_log l
+       join reminder r on r.id = l.reminder_id
+      where r.habit_id = ?
+      order by l.local_date desc, l.slot desc
+      limit 20`
+  )
+    .bind(habitId)
+    .all<{ status: string; reason: string | null }>();
+
+  let n = 0;
+  for (const linha of r.results) {
+    if (linha.status !== "skipped" || linha.reason !== "cooldown") break;
+    n++;
+  }
+  return n;
+}
+
+/** Minutos desde o ultimo evento do habito (ou do grupo dele). */
+export async function minutosDesdeUltimoEvento(
+  env: Env,
+  habitId: string,
+  agora: number
+): Promise<number | null> {
+  const row = await env.DB.prepare(
+    `select max(e.occurred_at) as t
+       from event e
+       join habit h on h.id = e.habit_id
+      where e.deleted_at is null
+        and (
+          h.id = ?
+          or (h.group_id is not null
+              and h.group_id = (select group_id from habit where id = ?))
+        )`
+  )
+    .bind(habitId, habitId)
+    .first<{ t: number | null }>();
+  if (!row?.t) return null;
+  return Math.max(0, Math.floor((agora - row.t) / 60));
+}
+
+export async function ultimoSlotDoHabito(env: Env, habitId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    "select max(slot) as slot from reminder where habit_id = ? and active = 1"
+  )
+    .bind(habitId)
+    .first<{ slot: string | null }>();
+  return row?.slot ?? null;
+}
+
+/**
+ * Cria o check-in de um slot. `on conflict do nothing` cobre o indice unico
+ * `(habit_id, local_date, slot, step)`: se outro disparo ja criou, devolve null.
+ */
+export async function criarCheckinSeNovo(
+  env: Env,
+  p: {
+    reminderId: string | null;
+    habitId: string;
+    localDate: string;
+    slot: string;
+    step: number;
+    dueAt: number;
+  }
+): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `insert into checkin
+       (id, reminder_id, habit_id, local_date, slot, step, parent_id, due_at,
+        sent_at, answer, answered_at, answered_via)
+     values (?, ?, ?, ?, ?, ?, null, ?, null, null, null, null)
+     on conflict do nothing
+     returning id`
+  )
+    .bind(novoId("chk"), p.reminderId, p.habitId, p.localDate, p.slot, p.step, p.dueAt)
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}

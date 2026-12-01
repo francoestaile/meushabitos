@@ -1,0 +1,21 @@
+/* Gerado por tools/gerar_assets.py - nao editar a mao. */
+:root {
+  --cor-pergaminho: #F5E6C8;
+  --cor-pergaminho-borda: #E3CC9E;
+  --cor-pergaminho-mancha: #EBD8B0;
+  --cor-madeira: #5C3A21;
+  --cor-madeira-clara: #7A4E2D;
+  --cor-sombra: #3B2313;
+  --cor-texto: #3B2313;
+  --cor-texto-suave: #8A6A45;
+  --cor-verde: #4E8A3E;
+  --cor-vermelho: #B84A39;
+  --cor-ocre: #B8842F;
+  --cor-botao-texto: #FFF6DF;
+}
+
+/* Pixel art sem borrar em telas de alta densidade. */
+img.pixel, canvas.pixel {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

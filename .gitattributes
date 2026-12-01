@@ -1,0 +1,6 @@
+# Mantem o repo em LF mesmo no Windows: SQL, TS e JSON sao lidos pelo
+# wrangler e pelo D1, e CRLF so gera ruido de diff.
+* text=auto eol=lf
+
+*.png binary
+*.wav binary
