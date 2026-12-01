@@ -3,7 +3,7 @@
 """
 Verifica schema + import sem tocar no Cloudflare.
 
-Aplica `migrations/0001_init.sql` e `build/import.sql` num SQLite em memoria e
+Aplica `migrations/0001..0003` e `build/import.sql` num SQLite em memoria e
 confere se os numeros batem. Serve de rede de seguranca antes de qualquer
 `wrangler d1 execute` no banco real.
 
@@ -18,7 +18,11 @@ import sys
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
-SCHEMA = RAIZ / "migrations" / "0001_init.sql"
+MIGRACOES = [
+    RAIZ / "migrations" / "0001_init.sql",
+    RAIZ / "migrations" / "0002_agua_aditiva.sql",
+    RAIZ / "migrations" / "0003_habitos_livres.sql",
+]
 IMPORT = RAIZ / "build" / "import.sql"
 
 
@@ -27,13 +31,27 @@ def main():
     ap.add_argument("--db", default=":memory:", help="caminho do .db; padrao em memoria")
     args = ap.parse_args()
 
-    for arq in (SCHEMA, IMPORT):
+    for arq in (*MIGRACOES, IMPORT):
         if not arq.exists():
             print(f"erro: {arq} nao existe. Rode tools/importar_csv.py antes.", file=sys.stderr)
             return 2
 
     db = sqlite3.connect(args.db)
-    db.executescript(SCHEMA.read_text(encoding="utf-8"))
+    # O D1 liga FK por padrao; aqui tambem, para o teste valer.
+    db.execute("pragma foreign_keys = on")
+    for arq in MIGRACOES[:2]:
+        db.executescript(arq.read_text(encoding="utf-8"))
+
+    # O 0003 recria `pending_input`, que pode estar em uso (ajuste do pedal).
+    # Prova de verdade: uma linha antiga tem que sobreviver a recriacao.
+    db.execute(
+        "insert into checkin (id, habit_id, local_date, step, due_at)"
+        " values ('chk_migracao', 'bike_min', '2026-12-01', 1, 0)")
+    db.execute(
+        "insert into pending_input (chat_id, checkin_id, kind, created_at)"
+        " values ('teste_migracao', 'chk_migracao', 'bike', 1)")
+
+    db.executescript(MIGRACOES[2].read_text(encoding="utf-8"))
     db.executescript(IMPORT.read_text(encoding="utf-8"))
 
     def q(sql):
@@ -54,6 +72,53 @@ def main():
     conferir("habitos", q("select count(*) from habit")[0][0], 7)
     conferir("lembretes", q("select count(*) from reminder")[0][0], 13)
     conferir("origens", q("select count(*) from source")[0][0], 4)
+
+    print("\n-- habitos livres (0003)")
+    conferir("aliases definidos", q(
+        "select count(*) from habit where alias is not null")[0][0], 5)
+    conferir("alias correr -> run_min", q(
+        "select id from habit where alias = 'correr'")[0][0], "run_min")
+    conferir("run_km e filho de run_min", q(
+        "select parent_id from habit where id = 'run_km'")[0][0], "run_min")
+    conferir("bike_km e filho de bike_min", q(
+        "select parent_id from habit where id = 'bike_km'")[0][0], "bike_min")
+    conferir("agua 2500 dia soma", q(
+        "select target_value, target_period, target_mode from habit"
+        " where id = 'water'")[0], (2500.0, "day", "sum"))
+    conferir("corrida 3 semana sessoes", q(
+        "select target_value, target_period, target_mode from habit"
+        " where id = 'run_min'")[0], (3.0, "week", "sessions"))
+    conferir("leitura 20 dia soma", q(
+        "select target_value, target_period, target_mode from habit"
+        " where id = 'reading_pages'")[0], (20.0, "day", "sum"))
+    conferir("meditacao sem meta", q(
+        "select target_value from habit where id = 'meditation_min'")[0][0], None)
+    conferir("eventos intactos apos 0003", q("select count(*) from event")[0][0], 41)
+
+    print("\n-- entrada pendente generalizada")
+    preservada = q(
+        "select checkin_id, habit_id, kind from pending_input"
+        " where chat_id = 'teste_migracao'")
+    conferir("0003 preservou a linha antiga",
+             tuple(preservada[0]) if preservada else None,
+             ("chk_migracao", None, "bike"))
+    db.execute("delete from pending_input where chat_id = 'teste_migracao'")
+    db.execute("delete from checkin where id = 'chk_migracao'")
+    cols = {r[1]: r for r in q("pragma table_info(pending_input)")}
+    conferir("colunas", ",".join(sorted(cols)),
+             "chat_id,checkin_id,created_at,habit_id,kind,payload,step")
+    conferir("checkin_id aceita nulo", cols["checkin_id"][3], 0)
+    db.execute(
+        "insert into pending_input (chat_id, kind, created_at) values ('teste', 'valor', 0)")
+    conferir("linha sem check-in", q(
+        "select count(*) from pending_input where chat_id = 'teste'")[0][0], 1)
+    db.execute("delete from pending_input where chat_id = 'teste'")
+
+    print("\n-- resumo semanal")
+    conferir("tabela relatorio_semanal", q(
+        "select count(*) from relatorio_semanal")[0][0], 0)
+    conferir("report_slot padrao", q(
+        "select report_slot from settings where id = 1")[0][0], "22:00")
 
     print("\n-- dados importados")
     total = q("select count(*) from event where deleted_at is null")[0][0]
