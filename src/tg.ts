@@ -162,6 +162,13 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
   }
 
   if (/^\/start\b/.test(texto)) {
+    // Reenvia a lista de comandos: o menu do Telegram so e atualizado quando
+    // isto roda, e o chat ja vinculado nunca passava por aqui.
+    try {
+      await tg.definirComandos(env);
+    } catch (e) {
+      if (!(e instanceof tg.ErroTelegram)) throw e;
+    }
     await tg.enviar(env, chatId, AJUDA);
     return;
   }
