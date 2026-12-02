@@ -7,13 +7,15 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v5";
+const CACHE = "habitos-v6";
 const CASCA = [
   "/",
   "/index.html",
   "/app.js",
+  "/pixel-snow.js",
   "/styles/theme.css",
   "/styles/app.css",
+  "/pixel-snow.css",
   "/manifest.webmanifest",
   "/assets/favicon.png",
   "/assets/icone_192.png",

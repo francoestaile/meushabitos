@@ -1074,7 +1074,38 @@ $("#lembretes").addEventListener("submit", (ev) => {
 // Inicio
 // ---------------------------------------------------------------------------
 
+function iniciarPixelSnow() {
+  const el = document.getElementById("pixel-snow");
+  if (!el || el.dataset.ok) return;
+  if (!window.initPixelSnow) {
+    window.addEventListener("load", iniciarPixelSnow, { once: true });
+    return;
+  }
+  el.dataset.ok = "1";
+  window.initPixelSnow(el, {
+    color: "#FFF6DF",
+    variant: "square",
+    density: 0.12,
+    speed: 0.42,
+    wind: 0.04,
+    sway: 0.18,
+    flakeSize: 0.7,
+    pixelSize: 4,
+    depth: 0.45,
+    brightness: 0.72,
+    glow: 0.1,
+    twinkle: 0.08,
+    accumulate: false,
+    mouseInteraction: false,
+    intro: true,
+    fade: 0.06,
+    opacity: 0.22,
+    lightMode: true,
+  });
+}
+
 (async function iniciar() {
+  iniciarPixelSnow();
   try {
     await api("/api/me");
     mostrarApp();

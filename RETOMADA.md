@@ -177,6 +177,19 @@ da conversa.
   `reminder_log 7`, `reminder 13`, `habit 9`, `checkin_message 12`,
   `pending_input 0` (iguais). Deploy `e44c28d2`.
 
+## Atualização 03/12/2026 — fundo pixel snow
+
+- Fundo animado WebGL2 (pixel snow) no app inteiro, discreto e leve: `variant=square`,
+  cor creme quente `#FFF6DF`, opacity baixa, density baixa, DPR cap 1.5, sem
+  interação de mouse, pausa em aba oculta e desliga em `prefers-reduced-motion`.
+- Mantém paleta original pergaminho/madeira; body com base `--cor-pergaminho`,
+  login sem fundo opaco para o efeito aparecer; cards/conteúdo permanecem legíveis.
+- Arquivos: `pwa/pixel-snow.js`, `pwa/pixel-snow.css`, wiring em `index.html`,
+  init em `app.js`, cache `habitos-v6` no `sw.js`.
+- Sem migração. Contagens produção antes/depois: `event 55`, `checkin 15`,
+  `reminder_log 8`, `reminder 13`, `habit 8`, `checkin_message 13`,
+  `pending_input 0` (iguais). Deploy `d94cfba6`.
+
 ---
 
 ## 1. Estado agora

@@ -14,8 +14,8 @@
 html, body { margin: 0; min-height: 100%; }
 
 body {
-  background:
-    linear-gradient(180deg, var(--cor-pergaminho-mancha) 0%, var(--cor-pergaminho) 120px);
+  background-color: var(--cor-pergaminho);
+  background-image: linear-gradient(180deg, rgba(235, 216, 176, 0.45) 0%, rgba(245, 230, 200, 0) 160px);
   color: var(--cor-texto);
   font-family: var(--font-body);
   line-height: 1.45;
@@ -44,9 +44,7 @@ code {
   display: grid;
   place-items: center;
   padding: 24px;
-  background:
-    repeating-linear-gradient(0deg, transparent, transparent 15px, rgba(92,58,33,.04) 15px, rgba(92,58,33,.04) 16px),
-    linear-gradient(180deg, var(--cor-pergaminho-mancha) 0%, var(--cor-pergaminho) 100%);
+  background: transparent;
 }
 
 .cartao-login {
