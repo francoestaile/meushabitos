@@ -35,6 +35,25 @@ da conversa.
   `tsc --noEmit` — tudo verde.
 - **Ainda não publicado**: cron `*/10` e teste do "+30" ao vivo (estágio 2).
 
+## Atualização 02/12/2026 10:48 — estágio 2 publicado
+
+- `water-10` (10:00) foi **pulado por `cooldown`**, gap **41 min**, porque a água
+  das 09:00 foi respondida às 09:19. Não foi falha de envio.
+- Cooldown da água baixado de **45** para **30 min** nas 12 linhas
+  (`reminder.cooldown_minutes`), via `update`, sem migração nem deploy:
+  `update reminder set cooldown_minutes = 30 where habit_id = 'water';`
+- Cron agora `*/10 12-23 * * *` (09:00–20:50 local). O slot do lembrete continua
+  a hora cheia; os runs de :10 a :50 só reenviam check-ins adiados.
+- Novo `/teste adiado`: antecipa os `+30` para agora e dispara a fila, para
+  testar o adiamento sem esperar 30 min.
+- Contagens antes/depois do deploy: `event 48`, `checkin 8`, `reminder_log 2`,
+  `reminder 13`, `habit 7`, `checkin_message 6`, `pending_input 0` (iguais).
+- `tools/contagens.py` criado para repetir essa comparação.
+- Suítes: `teste_resposta_local.py`, `teste_webhook_local.py`,
+  `teste_cron_local.py`, `teste_registro_local.py`, `verificar.py` e
+  `tsc --noEmit` — tudo verde.
+- Deploy `dd2b1394`; nenhuma migração nesta etapa.
+
 ---
 
 ## 1. Estado agora
@@ -44,10 +63,10 @@ da conversa.
 | Pasta | `C:\Users\Robert Francoestaile\Documents\habitos-cloud` |
 | URL | <https://habitos.francoestaile.workers.dev> |
 | Worker | código novo publicado (registro livre + `/hoje` v2 + cron) |
-| Cron | **ligado**: `0 12-23 * * *` UTC = **09:00–20:00** em São Paulo |
+| Cron | **ligado**: `*/10 12-23 * * *` UTC = **09:00–20:50** em São Paulo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
 | Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
-| Últimos commits | `3088d2f` (resposta por texto), `b9d4083` (cron + menu), `29bc4a1` (registro livre) |
+| Últimos commits | `255b829` (cron 10 min + cooldown), `3088d2f` (resposta por texto), `b9d4083` (cron + menu) |
 | Git | branch `main`, árvore limpa |
 
 Produção na hora da pausa:

@@ -507,6 +507,19 @@ def main():
     conferir("reentrega nao muda due_at", depois[3], antes[3])
 
     # -------------------------------------------------------------------------
+    print("\n-- 9b) atalho /teste adiado antecipa o +30")
+    s4, _ = criar_checkin("s4", "reading_pages", 251, snoozes=1)
+    escrever(
+        "update checkin set sent_at = null, due_at = ? where id = ?",
+        (AGORA + 1800, s4),
+    )
+    status, _ = update(mensagem("/teste adiado", 251))
+    conferir("POST /teste adiado", status, 200)
+    linha = linha_checkin(s4)
+    conferir("due_at antecipado para agora", AGORA <= linha[3] <= AGORA + 120, True)
+    conferir("snoozes preservado", linha[4], 1)
+
+    # -------------------------------------------------------------------------
     print("\n-- 10) lembrete simples")
     r1, msg_r1 = criar_checkin(
         "t", "reading_pages", 26, sent_at=AGORA + 7000

@@ -1,5 +1,9 @@
 /**
- * Scheduler: o que o cron faz a cada hora cheia.
+ * Scheduler: o que o cron faz a cada 10 minutos.
+ *
+ * O slot continua sendo a hora cheia ("10:00"); os runs de :10 a :50 so
+ * reenviam check-ins adiados por "+30". A dedupe por `reminder_log` garante
+ * que o slot horario nao seja processado de novo.
  *
  * Regras (vieram do comportamento do app antigo, mas sem estado em RAM):
  *   1. Cada (reminder, data, slot) e processado UMA vez — `reminder_log`.

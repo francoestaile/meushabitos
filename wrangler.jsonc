@@ -31,12 +31,13 @@
     "WATER_TARGET": "2500"
   },
 
-  // Cron do Cloudflare roda SEMPRE em UTC: 12:00..23:00 UTC = 09:00..20:00 em
-  // America/Sao_Paulo (UTC-3, sem horario de verao). Doze slots por dia; cada
-  // um le `reminder` e decide enviar ou pular (cooldown, teto de pulos, ultimo
-  // slot). O horario de cada lembrete muda pelo banco, nao por este arquivo.
+  // Cron do Cloudflare roda SEMPRE em UTC. A cada 10 minutos entre 12:00 e
+  // 23:50 UTC = 09:00..20:50 em America/Sao_Paulo (UTC-3, sem horario de
+  // verao). O slot do lembrete continua sendo a hora cheia ("10:00"); os runs
+  // extras existem para reenviar um "+30" em ate 10 minutos do horario pedido.
+  // O horario de cada lembrete muda pelo banco, nao por este arquivo.
   "triggers": {
-    "crons": ["0 12-23 * * *"]
+    "crons": ["*/10 12-23 * * *"]
   },
 
   "observability": {

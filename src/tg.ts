@@ -47,6 +47,7 @@ const AJUDA = [
   "/teste agua - envia um lembrete de água agora",
   "/teste pedal - envia a pergunta do pedal agora",
   "/teste cron - roda o agendador agora (opcional: 14:00)",
+  "/teste adiado - antecipa um +30 para testar agora",
   "/desfazer - apaga o último registro",
   "",
   "Nos atalhos, use 5km, 30min ou os dois: 5 30 (km e min).",
@@ -209,6 +210,23 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
       const slot = hora && /^\d{1,2}:\d{2}$/.test(hora) ? hora.padStart(5, "0") : undefined;
       const r = await executar(env, { slot });
       await tg.enviar(env, chatId, resumoCron(r));
+      return;
+    }
+    if (alvo === "adiado" || alvo === "snooze") {
+      const n = await db.anteciparAdiados(env, agoraSeg());
+      try {
+        await soltarDevidos(env);
+      } catch (e) {
+        if (!(e instanceof tg.ErroTelegram)) throw e;
+        console.error("fila:", e.message);
+      }
+      await tg.enviar(
+        env,
+        chatId,
+        n
+          ? `⏩ ${n} lembrete${n > 1 ? "s" : ""} adiado${n > 1 ? "s" : ""} antecipado${n > 1 ? "s" : ""}.`
+          : "Nenhum lembrete adiado esperando."
+      );
       return;
     }
     await enviarTeste(env, chatId, alvo.startsWith("ped") ? "bike_min" : "water");

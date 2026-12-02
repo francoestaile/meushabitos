@@ -275,6 +275,26 @@ export async function adiarCheckin(
 }
 
 
+/**
+ * Antecipa para agora os check-ins que estao esperando um "+30". Existe para
+ * testar o adiamento sem esperar os 30 minutos de verdade.
+ */
+export async function anteciparAdiados(env: Env, agora: number): Promise<number> {
+  const hoje = partesLocais(agora, env.TIMEZONE).data;
+  const r = await env.DB.prepare(
+    `update checkin
+        set due_at = ?
+      where sent_at is null
+        and answer is null
+        and snoozes > 0
+        and local_date = ?`
+  )
+    .bind(agora, hoje)
+    .run();
+  return Number(r.meta.changes ?? 0);
+}
+
+
 export async function primeiraReminder(
   env: Env,
   habitId: string

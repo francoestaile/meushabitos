@@ -9,7 +9,9 @@
  *   POST /api/scheduler   dispara o cron na mao (Bearer APP_TOKEN)
  *   *                     cai nos assets do PWA
  *
- * O cron (`0 12-23 * * *` UTC = 09:00..20:00 em Sao Paulo) chama `scheduled`.
+ * O cron (`*\/10 12-23 * * *` UTC = 09:00..20:50 em Sao Paulo) chama
+ * `scheduled`. O slot do lembrete continua horario; os runs extras reenviam
+ * os "+30".
  */
 
 import type { Env } from "./env";
