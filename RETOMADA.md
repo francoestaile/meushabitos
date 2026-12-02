@@ -13,9 +13,27 @@ da conversa.
   **09:19**, evento `water 250 ml` com chave `tg:cb:...`.
 - Produção agora: `event=47`, `checkin=6`, `reminder_log=1`, `pending_input=0`,
   `reminder=13`, `habit=7`.
-- Pedido novo **em desenho, ainda não codado**: responder lembretes por texto
-  (quick reply da notificação do Android e, no futuro, smartwatch). O próximo
-  passo do Bloco A (`/habito`) fica depois desse desenho.
+- Pedido novo **aprovado**: responder lembretes por texto (quick reply da
+  notificação do Android e, no futuro, smartwatch). Estágio 1 publicado logo
+  abaixo; o Bloco A (`/habito`) fica depois do estágio 2.
+
+## Atualização 02/12/2026 10:29 — estágio 1 publicado
+
+- Migração `0004` aplicada no local e no remoto; deploy `cdbbbf81`.
+- Resposta por texto já funciona: `1`/`sim`/`um`, `2`/`não`/`nao`/`dois`,
+  `+30`/`adiar`, e números conforme o hábito (água `250`/`500`; pedal `35 12`).
+- Precedência: reply > pendência do `/registrar` > texto solto.
+- Validade: `habit.reply_window_minutes` (60 min) ou o próximo lembrete do mesmo
+  hábito, o que vier primeiro. Fora da janela responde "esse lembrete expirou" e
+  não grava.
+- `checkin_message` liga toda mensagem do bot ao check-in (backfill incluído).
+- Texto responde editando o lembrete original e removendo os botões; se o
+  Telegram recusar a edição, manda mensagem nova já vinculada.
+- Botões antigos agora passam pelo mesmo motor (`src/resposta.ts`).
+- Suítes: `teste_resposta_local.py` (novo, 60+ checks), `teste_webhook_local.py`,
+  `teste_cron_local.py`, `teste_registro_local.py`, `verificar.py` e
+  `tsc --noEmit` — tudo verde.
+- **Ainda não publicado**: cron `*/10` e teste do "+30" ao vivo (estágio 2).
 
 ---
 
@@ -28,8 +46,8 @@ da conversa.
 | Worker | código novo publicado (registro livre + `/hoje` v2 + cron) |
 | Cron | **ligado**: `0 12-23 * * *` UTC = **09:00–20:00** em São Paulo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
-| Migrações | `0001`, `0002`, `0003` aplicadas no local e no remoto |
-| Últimos commits | `b9d4083` (cron + menu), `29bc4a1` (registro livre), `7bc4a51` (habitos.ts) |
+| Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
+| Últimos commits | `3088d2f` (resposta por texto), `b9d4083` (cron + menu), `29bc4a1` (registro livre) |
 | Git | branch `main`, árvore limpa |
 
 Produção na hora da pausa:
