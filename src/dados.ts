@@ -570,6 +570,42 @@ export async function salvarPendenteRegistro(
     .run();
 }
 
+/** Pendencia com passo explicito (assistentes de /habito e /lembrete). */
+export async function salvarPendentePasso(
+  env: Env,
+  chatId: string,
+  p: {
+    checkinId?: string | null;
+    habitId?: string | null;
+    kind: string;
+    step?: string | null;
+    payload?: string | null;
+  }
+): Promise<void> {
+  await env.DB.prepare(
+    `insert into pending_input
+       (chat_id, checkin_id, habit_id, kind, step, payload, created_at)
+     values (?, ?, ?, ?, ?, ?, ?)
+     on conflict(chat_id) do update set
+       checkin_id = excluded.checkin_id,
+       habit_id = excluded.habit_id,
+       kind = excluded.kind,
+       step = excluded.step,
+       payload = excluded.payload,
+       created_at = excluded.created_at`
+  )
+    .bind(
+      chatId,
+      p.checkinId ?? null,
+      p.habitId ?? null,
+      p.kind,
+      p.step ?? null,
+      p.payload ?? null,
+      agoraSeg()
+    )
+    .run();
+}
+
 /**
  * Reivindica a pendencia: quem apagar primeiro fica com ela. Sem isso, dois
  * toques rapidos no botao "e km ou min?" gravariam dois registros.

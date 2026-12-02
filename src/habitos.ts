@@ -160,7 +160,29 @@ export function normalizarChave(chave: string): string {
   return chave.trim().replace(/^\//, "").toLowerCase();
 }
 
-/** Acha por id OU alias, inclusive desativado (para poder reativar). */
+type LinhaHabito = {
+  id: string;
+  label: string;
+  alias: string | null;
+  active: number;
+};
+
+function comoRef(row: LinhaHabito): HabitoRef {
+  return {
+    id: row.id,
+    label: rotuloMenu(row.label),
+    alias: row.alias,
+    active: Boolean(row.active),
+  };
+}
+
+/**
+ * Acha por id OU alias, inclusive desativado (para poder reativar).
+ *
+ * Se nao houver acerto exato, aceita um prefixo unico com 3+ letras: "pedal"
+ * acha "pedalar", "corr" acha "correr". Prefixo ambiguo ("run" para run_min e
+ * run_km) continua sem resposta, em vez de escolher no chute.
+ */
 export async function resolver(env: Env, chave: string): Promise<HabitoRef | null> {
   const k = normalizarChave(chave);
   const row = await env.DB.prepare(
@@ -169,9 +191,18 @@ export async function resolver(env: Env, chave: string): Promise<HabitoRef | nul
       limit 1`
   )
     .bind(k, k)
-    .first<{ id: string; label: string; alias: string | null; active: number }>();
-  if (!row) return null;
-  return { id: row.id, label: rotuloMenu(row.label), alias: row.alias, active: Boolean(row.active) };
+    .first<LinhaHabito>();
+  if (row) return comoRef(row);
+  if (k.length < 3) return null;
+
+  const todos = await env.DB.prepare(
+    "select id, label, alias, active from habit order by sort_order"
+  ).all<LinhaHabito>();
+
+  const porPrefixo = todos.results.filter(
+    (h) => h.id.startsWith(k) || (h.alias ?? "").startsWith(k)
+  );
+  return porPrefixo.length === 1 ? comoRef(porPrefixo[0]) : null;
 }
 
 // -----------------------------------------------------------------------------

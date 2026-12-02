@@ -104,6 +104,8 @@ export async function definirComandos(env: Env): Promise<void> {
     commands: [
       { command: "registrar", description: "Registrar um habito (botoes)" },
       { command: "hoje", description: "Progresso e lembretes de hoje" },
+      { command: "lembretes", description: "Ver e mudar horarios" },
+      { command: "lembrete", description: "Mudar uma faixa ou horario" },
       { command: "teste", description: "Envia um lembrete agora (teste)" },
       { command: "desfazer", description: "Apaga o ultimo registro" },
       { command: "ajuda", description: "Como o bot funciona" },

@@ -54,6 +54,30 @@ da conversa.
   `tsc --noEmit` — tudo verde.
 - Deploy `dd2b1394`; nenhuma migração nesta etapa.
 
+## Atualização 02/12/2026 11:05 — /lembretes publicado
+
+- `/lembretes`: lista os hábitos com o resumo dos horários e um botão por
+  hábito. O detalhe mostra horários, cooldown e botões **desligar/ligar** e
+  **mudar horário**.
+- `/lembrete agua 07:00-21:00/60`: faixa com passo; antes de aplicar mostra
+  "07:00 a 21:00, de hora em hora (15 horários)" e pede confirmação por botão.
+- `/lembrete pedal 11:30`: horário único; só aceita quando o hábito tem no
+  máximo um horário ativo (para não apagar uma faixa sem avisar).
+- `/lembrete agua off` e `/lembrete agua on`: liga/desliga todos, também com
+  confirmação.
+- `off`/`on` do hábito continua sendo `/habito off`; aqui é só o lembrete.
+- Regenerar faixa **não apaga** linhas: horários fora da faixa viram
+  `active = 0` e voltam a `active = 1` se a faixa incluir de novo. `reminder` é
+  referenciada por `checkin` e `reminder_log`.
+- `resolver` agora aceita prefixo único com 3+ letras ("pedal" → "pedalar");
+  prefixo ambíguo ("run" → run_min/run_km) continua sem resposta.
+- Suítes: nova `teste_lembretes_local.py` (fotografa e restaura `reminder`) +
+  as quatro anteriores + `verificar.py` + `tsc` — tudo verde.
+- Contagens antes/depois do deploy: `event 48`, `checkin 10`, `reminder_log 4`,
+  `reminder 13`, `habit 7`, `checkin_message 8`, `pending_input 0` (iguais).
+- Deploy `7bbb59d7`; sem migração. Para o menu do Telegram mostrar os comandos
+  novos, mande `/start` uma vez.
+
 ---
 
 ## 1. Estado agora
