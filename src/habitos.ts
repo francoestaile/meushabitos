@@ -98,7 +98,11 @@ function rotuloMenu(label: string): string {
 }
 
 /** Metas antigas (`target_daily`) nao contam mais: so as colunas novas. */
-function metaDe(row: HabitoRow): Meta | null {
+function metaDe(row: {
+  target_value: number | null;
+  target_period: string | null;
+  target_mode: string | null;
+}): Meta | null {
   if (row.target_value === null || row.target_value === undefined) return null;
   const periodo = row.target_period === "week" ? "week" : "day";
   const modo = row.target_mode === "sessions" ? "sessions" : "sum";
@@ -184,13 +188,16 @@ function comoRef(row: LinhaHabito): HabitoRef {
  * run_km) continua sem resposta, em vez de escolher no chute.
  */
 export async function resolver(env: Env, chave: string): Promise<HabitoRef | null> {
-  const k = normalizarChave(chave);
+  // Id e case-sensitive (novoId gera maiusculas); alias e sempre minusculo.
+  // Por isso o id usa o texto como veio e o alias usa a versao normalizada.
+  const bruto = chave.trim().replace(/^\//, "");
+  const k = bruto.toLowerCase();
   const row = await env.DB.prepare(
     `select id, label, alias, active from habit
       where id = ? or (alias is not null and alias = ?)
       limit 1`
   )
-    .bind(k, k)
+    .bind(bruto, k)
     .first<LinhaHabito>();
   if (row) return comoRef(row);
   if (k.length < 3) return null;
@@ -200,7 +207,7 @@ export async function resolver(env: Env, chave: string): Promise<HabitoRef | nul
   ).all<LinhaHabito>();
 
   const porPrefixo = todos.results.filter(
-    (h) => h.id.startsWith(k) || (h.alias ?? "").startsWith(k)
+    (h) => h.id.toLowerCase().startsWith(k) || (h.alias ?? "").startsWith(k)
   );
   return porPrefixo.length === 1 ? comoRef(porPrefixo[0]) : null;
 }
@@ -359,10 +366,18 @@ export async function definirMeta(
  * mostrar o que da para religar.
  */
 export async function todos(env: Env): Promise<
-  Array<HabitoRef & { parent_id: string | null; emoji: string | null }>
+  Array<
+    HabitoRef & {
+      parent_id: string | null;
+      emoji: string | null;
+      unit: string;
+      meta: Meta | null;
+    }
+  >
 > {
   const r = await env.DB.prepare(
-    `select id, label, alias, active, parent_id, emoji
+    `select id, label, alias, active, parent_id, emoji, unit,
+            target_value, target_period, target_mode
        from habit order by sort_order`
   ).all<{
     id: string;
@@ -371,6 +386,10 @@ export async function todos(env: Env): Promise<
     active: number;
     parent_id: string | null;
     emoji: string | null;
+    unit: string;
+    target_value: number | null;
+    target_period: string | null;
+    target_mode: string | null;
   }>();
 
   return r.results.map((h) => ({
@@ -380,6 +399,8 @@ export async function todos(env: Env): Promise<
     active: Boolean(h.active),
     parent_id: h.parent_id,
     emoji: h.emoji,
+    unit: h.unit,
+    meta: metaDe(h),
   }));
 }
 

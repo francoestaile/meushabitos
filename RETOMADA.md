@@ -78,6 +78,31 @@ da conversa.
 - Deploy `7bbb59d7`; sem migração. Para o menu do Telegram mostrar os comandos
   novos, mande `/start` uma vez.
 
+## Atualização 02/12/2026 11:18 — /habito publicado
+
+- `/habito` (ou `/habito lista`): lista com unidade, meta e status; botão por
+  hábito abre o detalhe com **ativar/desativar** e **mudar meta**.
+- `/habito novo`: assistente em 4 passos (nome → unidade → meta → alias). Meta
+  aceita "30", "3 sessoes", "20 semana" ou "pular". Alias aceita "pular" e usa
+  a sugestão gerada do nome.
+- Criar hábito **não cria lembrete**: a resposta lembra de usar
+  `/lembrete <alias> 09:00`.
+- `/habito off agua` desativa o hábito **e** desliga os lembretes dele;
+  `/habito on agua` reativa o hábito, mas não religa lembretes (decisão
+  explícita em `/lembretes`).
+- `/habito meta correr 3 sessoes` (semanal por sessões), `/habito meta agua 2500`
+  (diária) e `/habito meta leitura limpar` (remove).
+- Alias repetido, nome curto e meta inválida são recusados sem perder o passo
+  do assistente. O progresso fica em `pending_input` (`kind=habito_novo`).
+- Correção: `resolver` agora procura o **id sem baixar a caixa** (ids novos têm
+  maiúsculas) e o alias em minúsculas. Antes, `definirAtivo`/`definirMeta`
+  re-resolviam pelo id e falhavam silenciosamente em hábitos novos.
+- Suítes: nova `teste_habito_local.py` (fotografa e restaura `habit`) + as cinco
+  anteriores + `verificar.py` + `tsc` — tudo verde.
+- Contagens antes/depois do deploy: `event 48`, `checkin 11`, `reminder_log 4`,
+  `reminder 13`, `habit 7`, `checkin_message 8`, `pending_input 0` (iguais).
+- Deploy `69c0b42f`; sem migração. Mande `/start` para atualizar o menu.
+
 ---
 
 ## 1. Estado agora

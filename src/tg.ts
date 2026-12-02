@@ -19,6 +19,7 @@ import { soltarDevidos, tecladoAgua } from "./fila";
 import * as habitos from "./habitos";
 import * as registro from "./registro";
 import * as lembretes from "./lembretes";
+import * as habitoCmd from "./habito_cmd";
 import * as resposta from "./resposta";
 
 interface Mensagem {
@@ -48,6 +49,8 @@ const AJUDA = [
   "/lembretes - horários, ligar/desligar e mudar",
   "/lembrete agua 07:00-21:00/60 - muda uma faixa",
   "/lembrete pedal 11:30 - muda um horário único",
+  "/habito - lista, criar, ligar/desligar e meta",
+  "/habito novo - cria um hábito (não cria lembrete)",
   "/teste agua - envia um lembrete de água agora",
   "/teste pedal - envia a pergunta do pedal agora",
   "/teste cron - roda o agendador agora (opcional: 14:00)",
@@ -179,6 +182,14 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
       await lembretes.continuarHora(env, chatId, pend, texto);
       return;
     }
+    if (pend.kind === "habito_novo") {
+      await habitoCmd.continuar(env, chatId, pend, texto);
+      return;
+    }
+    if (pend.kind === "habito_meta") {
+      await habitoCmd.continuarMeta(env, chatId, pend, texto);
+      return;
+    }
     if (pend.kind === "lembrete_confirmar") {
       // "sim/nao" fecha a confirmacao; qualquer outro texto segue como
       // resposta de lembrete (a pendencia continua aberta).
@@ -222,6 +233,10 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
   }
   if (/^\/lembrete\b/.test(texto)) {
     await lembretes.comando(env, chatId, texto);
+    return;
+  }
+  if (/^\/habito\b/.test(texto)) {
+    await habitoCmd.comando(env, chatId, texto);
     return;
   }
   if (/^\/teste\b/.test(texto)) {
@@ -438,6 +453,7 @@ async function tratarCallback(env: Env, cq: Callback): Promise<void> {
 
   if (await registro.tratarCallback(env, cq)) return;
   if (await lembretes.tratarCallback(env, cq)) return;
+  if (await habitoCmd.tratarCallback(env, cq)) return;
 
   const m = /^c:([A-Za-z0-9_]+):([a-z0-9]+)$/.exec(cq.data ?? "");
   if (!m) {
