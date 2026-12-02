@@ -105,10 +105,11 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
       .filter((v) => v.semana > 0)
       .map((v) => `${numero(v.semana)} ${v.unit}`);
 
-    if (linha.meta?.modo === "sessions") {
+    if (linha.meta?.modo === "sessions" || linha.meta?.modo === "days") {
+      const unidade = linha.meta.modo === "sessions" ? "sessões" : "vezes";
       let texto = `${emoji} ${item.label}: ${numero(linha.meta_feita)} de ${numero(
         linha.meta.valor
-      )} sessões`;
+      )} ${unidade} esta semana`;
       const valores = linha.valores
         .filter((v) => v.semana > 0)
         .map((v) => `${numero(v.semana)} ${v.unit}`);

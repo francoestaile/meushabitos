@@ -57,6 +57,9 @@ export async function api(req: Request, env: Env): Promise<Response> {
     if (req.method === "PATCH" && partes[2]) {
       return alterarHabito(req, env, decodeURIComponent(partes[2]));
     }
+    if (req.method === "DELETE" && partes[2]) {
+      return excluirHabito(env, decodeURIComponent(partes[2]));
+    }
   }
 
   if (partes[1] === "stats" && req.method === "GET") {
@@ -212,6 +215,7 @@ interface CorpoHabito {
   unit?: unknown;
   alias?: unknown;
   emoji?: unknown;
+  default_value?: unknown;
   target_value?: unknown;
   target_period?: unknown;
   target_mode?: unknown;
@@ -261,9 +265,22 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
     alvo = v;
   }
 
+  let valorPadrao: number | null = null;
+  if (
+    corpo.default_value !== undefined &&
+    corpo.default_value !== null &&
+    corpo.default_value !== ""
+  ) {
+    const v = Number(corpo.default_value);
+    if (!Number.isFinite(v) || v <= 0) {
+      return json({ erro: "default_value precisa ser numero > 0" }, 400);
+    }
+    valorPadrao = v;
+  }
+
   const periodo =
-    typeof corpo.target_period === "string" ? corpo.target_period : "day";
-  const modo = typeof corpo.target_mode === "string" ? corpo.target_mode : "sum";
+    typeof corpo.target_period === "string" ? corpo.target_period : "week";
+  const modo = typeof corpo.target_mode === "string" ? corpo.target_mode : "days";
   const emoji =
     typeof corpo.emoji === "string" && corpo.emoji.trim()
       ? corpo.emoji.trim().slice(0, 8)
@@ -275,6 +292,7 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
       unit,
       alias,
       emoji,
+      defaultValue: valorPadrao,
       targetValue: alvo,
       targetPeriod: alvo === null ? null : periodo,
       targetMode: alvo === null ? null : modo,
@@ -289,6 +307,10 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
 interface CorpoHabitoPatch {
   active?: unknown;
   meta?: unknown;
+  label?: unknown;
+  unit?: unknown;
+  emoji?: unknown;
+  default_value?: unknown;
 }
 
 async function alterarHabito(
@@ -308,11 +330,51 @@ async function alterarHabito(
 
   const mexeuAtivo = typeof corpo.active === "boolean";
   const mexeuMeta = Object.prototype.hasOwnProperty.call(corpo, "meta");
-  if (!mexeuAtivo && !mexeuMeta) {
-    return json({ erro: "envie active ou meta" }, 400);
+  const mexeuLabel = typeof corpo.label === "string";
+  const mexeuUnit = typeof corpo.unit === "string";
+  const mexeuEmoji = Object.prototype.hasOwnProperty.call(corpo, "emoji");
+  const mexeuDefault = Object.prototype.hasOwnProperty.call(corpo, "default_value");
+
+  if (!mexeuAtivo && !mexeuMeta && !mexeuLabel && !mexeuUnit && !mexeuEmoji && !mexeuDefault) {
+    return json({ erro: "nenhum campo para atualizar" }, 400);
   }
 
   try {
+    if (mexeuLabel || mexeuUnit || mexeuEmoji || mexeuDefault) {
+      const label = mexeuLabel ? String(corpo.label).trim() : antes.label;
+      const unit = mexeuUnit ? String(corpo.unit).trim() : antes.unit;
+      if (label.length < 2 || label.length > 40) {
+        return json({ erro: "label precisa ter de 2 a 40 caracteres" }, 400);
+      }
+      if (unit.length < 1 || unit.length > 12) {
+        return json({ erro: "unit precisa ter de 1 a 12 caracteres" }, 400);
+      }
+      let emoji: string | null = antes.emoji;
+      if (mexeuEmoji) {
+        emoji =
+          typeof corpo.emoji === "string" && corpo.emoji.trim()
+            ? corpo.emoji.trim().slice(0, 8)
+            : null;
+      }
+      let valorPadrao = antes.default_value;
+      if (mexeuDefault) {
+        if (corpo.default_value === null || corpo.default_value === "") {
+          valorPadrao = null;
+        } else {
+          const v = Number(corpo.default_value);
+          if (!Number.isFinite(v) || v <= 0) {
+            return json({ erro: "default_value precisa ser numero > 0" }, 400);
+          }
+          valorPadrao = v;
+        }
+      }
+      await env.DB.prepare(
+        "update habit set label = ?, unit = ?, emoji = ?, default_value = ? where id = ?"
+      )
+        .bind(label, unit, emoji, valorPadrao, id)
+        .run();
+    }
+
     if (mexeuAtivo) {
       await habitos.definirAtivo(env, id, corpo.active as boolean);
     }
@@ -325,10 +387,13 @@ async function alterarHabito(
           periodo?: unknown;
           modo?: unknown;
         };
+        const modoRaw = String(m.modo ?? "sum");
+        const modo =
+          modoRaw === "sessions" ? "sessions" : modoRaw === "days" ? "days" : "sum";
         await habitos.definirMeta(env, id, {
           valor: Number(m.valor),
           periodo: m.periodo === "week" ? "week" : "day",
-          modo: m.modo === "sessions" ? "sessions" : "sum",
+          modo,
         });
       } else {
         return json({ erro: "meta precisa ser objeto ou null" }, 400);
@@ -343,6 +408,74 @@ async function alterarHabito(
   return json({ ok: true, habito: depois ?? null });
 }
 
+
+
+async function excluirHabito(env: Env, id: string): Promise<Response> {
+  const row = await env.DB.prepare(
+    "select id, label, parent_id from habit where id = ?"
+  )
+    .bind(id)
+    .first<{ id: string; label: string; parent_id: string | null }>();
+  if (!row) return json({ erro: "habito inexistente" }, 404);
+  if (row.parent_id) {
+    return json(
+      { erro: "Não é possível excluir um componente de par. Desative o hábito principal." },
+      400
+    );
+  }
+
+  const ev = await env.DB.prepare(
+    `select 1 from event
+      where habit_id in (select id from habit where id = ? or parent_id = ?)
+      limit 1`
+  )
+    .bind(id, id)
+    .first();
+  if (ev) {
+    return json(
+      {
+        erro:
+          "Este hábito já tem registros anteriores e não pode ser excluído. Você pode desativá-lo para ocultá-lo.",
+      },
+      409
+    );
+  }
+
+  const chk = await env.DB.prepare(
+    `select 1 from checkin
+      where habit_id in (select id from habit where id = ? or parent_id = ?)
+      limit 1`
+  )
+    .bind(id, id)
+    .first();
+  if (chk) {
+    return json(
+      {
+        erro:
+          "Este hábito já tem histórico de lembretes e não pode ser excluído. Você pode desativá-lo para ocultá-lo.",
+      },
+      409
+    );
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `delete from reminder_log
+        where reminder_id in (
+          select id from reminder
+           where habit_id in (select id from habit where id = ? or parent_id = ?)
+        )`
+    ).bind(id, id),
+    env.DB.prepare(
+      `delete from reminder
+        where habit_id in (select id from habit where id = ? or parent_id = ?)`
+    ).bind(id, id),
+    env.DB.prepare("delete from habit where parent_id = ?").bind(id),
+    env.DB.prepare("delete from habit where id = ?").bind(id),
+  ]);
+
+  return json({ ok: true, id, excluido: true });
+}
 interface CorpoLembrete {
   ativo?: unknown;
   faixa?: unknown;

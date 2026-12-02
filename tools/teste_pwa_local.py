@@ -326,6 +326,37 @@ def main():
         conferir("muda meta", status, 200)
         conferir("nova meta", meta.get("habito", {}).get("meta", {}).get("valor"), 5)
 
+        status, _, editado = requisitar(
+            "PATCH",
+            f"/api/habitos/{hid}",
+            {"label": "Teste PWA 2", "unit": "rep", "default_value": 10, "emoji": "🏋️", "meta": {"valor": 3, "periodo": "week", "modo": "days"}},
+            token=token,
+        )
+        conferir("edita habito", status, 200)
+        conferir("editou label", editado.get("habito", {}).get("label"), "Teste PWA 2")
+        conferir("editou default", editado.get("habito", {}).get("default_value"), 10)
+        conferir("meta weekly days", editado.get("habito", {}).get("meta", {}).get("modo"), "days")
+
+        # excluir sem historico: deve funcionar
+        status, _, _ = requisitar(
+            "POST", "/api/habitos", {"label": "Apagar Sem Historico", "unit": "vezes"}, token=token
+        )
+        conferir("cria habito apagavel", status, 201)
+        hid_del = _.get("habito", {}).get("id")
+        status, _, _ = requisitar("DELETE", f"/api/habitos/{hid_del}", token=token)
+        conferir("exclui sem historico", status, 200)
+
+        # excluir com historico: deve recusar
+        status, _, evh = requisitar(
+            "POST", "/api/events",
+            {"habit_id": hid, "value": 1, "idempotency_key": f"{CHAVE}-hist"},
+            token=token,
+        )
+        conferir("cria evento para historico", status, 201)
+        status, _, recusa = requisitar("DELETE", f"/api/habitos/{hid}", token=token)
+        conferir("recusa excluir com historico", status, 409)
+        conferir("mensagem de recusa", "registros anteriores" in str(recusa.get("erro", "")), True)
+
         print("\n-- 7) lembretes via API")
         status, _, lemb_h = requisitar(
             "PUT", f"/api/lembretes/{hid}", {"faixa": "08:00-10:00/60"}, token=token
@@ -403,10 +434,10 @@ def main():
             f"'{CHAVE}-%' or session_id = '{SESSAO}';"
         )
         d1_sql(
-            f"delete from reminder where habit_id in (select id from habit where label = 'Teste PWA' and id like 'hb_%');"
+            f"delete from reminder where habit_id in (select id from habit where label like 'Teste PWA%' and id like 'hb_%');"
         )
         d1_sql(
-            f"delete from habit where label = 'Teste PWA' and id like 'hb_%';"
+            f"delete from habit where label like 'Teste PWA%' and id like 'hb_%';"
         )
         conferir(
             "eventos de teste removidos",

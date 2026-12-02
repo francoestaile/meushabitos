@@ -131,10 +131,15 @@ export async function montar(
     let sessoesSemana = 0;
     let semanasNaMeta = 0;
 
-    if (meta && meta.modo === "sessions") {
+    if (meta && (meta.modo === "sessions" || meta.modo === "days")) {
       const porSemana = new Map<string, number>();
       for (const d of diasArr) {
-        const s = d.sessoes[item.id] ?? 0;
+        const s =
+          meta.modo === "sessions"
+            ? d.sessoes[item.id] ?? 0
+            : (d.valores[item.id] ?? 0) > 0
+            ? 1
+            : 0;
         if (!s) continue;
         const chave = semanaIso(d.data);
         porSemana.set(chave, (porSemana.get(chave) ?? 0) + s);
@@ -229,9 +234,14 @@ export function texto(stats: Stats, dias: number): string {
   for (const h of stats.habitos) {
     const emoji = h.emoji ?? "•";
 
-    if (h.meta?.modo === "sessions") {
+    if (h.meta?.modo === "sessions" || h.meta?.modo === "days") {
+      const unidade = h.meta.modo === "sessions" ? "sessões" : "vezes";
+      const totalTxt =
+        h.meta.modo === "sessions"
+          ? ` · ${h.sessoes} em ${dias} dias`
+          : ` · ${h.dias_na_meta} dias com registro`;
       linhas.push(
-        `${emoji} ${h.label}: ${h.sessoes_semana} de ${fmt(h.meta.valor)} sessões esta semana · ${h.sessoes} em ${dias} dias`
+        `${emoji} ${h.label}: ${h.sessoes_semana} de ${fmt(h.meta.valor)} ${unidade} esta semana${totalTxt}`
       );
       continue;
     }

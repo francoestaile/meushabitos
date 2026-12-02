@@ -16,7 +16,7 @@ export class ErroHabito extends Error {}
 export interface Meta {
   valor: number;
   periodo: "day" | "week";
-  modo: "sum" | "sessions";
+  modo: "sum" | "sessions" | "days";
 }
 
 export interface Filho {
@@ -105,7 +105,8 @@ function metaDe(row: {
 }): Meta | null {
   if (row.target_value === null || row.target_value === undefined) return null;
   const periodo = row.target_period === "week" ? "week" : "day";
-  const modo = row.target_mode === "sessions" ? "sessions" : "sum";
+  const modo =
+    row.target_mode === "sessions" ? "sessions" : row.target_mode === "days" ? "days" : "sum";
   return { valor: Number(row.target_value), periodo, modo };
 }
 
@@ -263,11 +264,11 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
       throw new ErroHabito("O periodo da meta so pode ser day ou week.");
     }
     modo = p.targetMode ?? "sum";
-    if (modo !== "sum" && modo !== "sessions") {
-      throw new ErroHabito("O modo da meta so pode ser sum ou sessions.");
+    if (modo !== "sum" && modo !== "sessions" && modo !== "days") {
+      throw new ErroHabito("O modo da meta so pode ser sum, sessions ou days.");
     }
-    if (modo === "sessions" && periodo !== "week") {
-      throw new ErroHabito("Meta por sessoes so faz sentido com periodo semanal.");
+    if ((modo === "sessions" || modo === "days") && periodo !== "week") {
+      throw new ErroHabito("Meta por sessões/dias só faz sentido com período semanal.");
     }
   }
 
@@ -323,7 +324,7 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
     default_value: valorPadrao,
     kind: p.parentId ? "pair" : "single",
     filhos: [],
-    meta: alvo === null ? null : { valor: alvo, periodo: periodo as "day" | "week", modo: modo as "sum" | "sessions" },
+    meta: alvo === null ? null : { valor: alvo, periodo: periodo as "day" | "week", modo: modo as "sum" | "sessions" | "days" },
   };
 }
 
@@ -357,11 +358,11 @@ export async function definirMeta(
   if (meta.periodo !== "day" && meta.periodo !== "week") {
     throw new ErroHabito("O periodo da meta so pode ser day ou week.");
   }
-  if (meta.modo !== "sum" && meta.modo !== "sessions") {
-    throw new ErroHabito("O modo da meta so pode ser sum ou sessions.");
+  if (meta.modo !== "sum" && meta.modo !== "sessions" && meta.modo !== "days") {
+    throw new ErroHabito("O modo da meta so pode ser sum, sessions ou days.");
   }
-  if (meta.modo === "sessions" && meta.periodo !== "week") {
-    throw new ErroHabito("Meta por sessoes so faz sentido com periodo semanal.");
+  if ((meta.modo === "sessions" || meta.modo === "days") && meta.periodo !== "week") {
+    throw new ErroHabito("Meta por sessões/dias só faz sentido com período semanal.");
   }
 
   await env.DB.prepare(
@@ -463,7 +464,7 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
   const itens = await menu(env);
   const { inicio, fim } = semanaLocal(localDate);
 
-  const [dia, semana, sessoes] = await Promise.all([
+  const [dia, semana, sessoes, diasSemana] = await Promise.all([
     env.DB.prepare(
       `select habit_id, coalesce(sum(value), 0) as total
          from event
@@ -491,11 +492,20 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
     )
       .bind(inicio, fim)
       .all<{ grupo: string; n: number }>(),
+    env.DB.prepare(
+      `select habit_id, count(distinct local_date) as dias
+         from event
+        where local_date between ? and ? and deleted_at is null
+        group by habit_id`
+    )
+      .bind(inicio, fim)
+      .all<{ habit_id: string; dias: number }>(),
   ]);
 
   const porDia = new Map(dia.results.map((r) => [r.habit_id, Number(r.total)]));
   const porSemana = new Map(semana.results.map((r) => [r.habit_id, Number(r.total)]));
   const porSessao = new Map(sessoes.results.map((r) => [r.grupo, Number(r.n)]));
+  const porDiasSemana = new Map(diasSemana.results.map((r) => [r.habit_id, Number(r.dias)]));
 
   return itens.map((item) => {
     const ids = [item, ...item.filhos.map((f) => ({ id: f.id, unit: f.unit }))];
@@ -507,12 +517,14 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
     }));
 
     const sessoesSemana = porSessao.get(item.id) ?? 0;
+    const diasNaSemana = porDiasSemana.get(item.id) ?? 0;
     const principalHoje = valores[0]?.hoje ?? 0;
     const principalSemana = valores[0]?.semana ?? 0;
 
     let metaFeita = 0;
     if (item.meta) {
       if (item.meta.modo === "sessions") metaFeita = sessoesSemana;
+      else if (item.meta.modo === "days") metaFeita = diasNaSemana;
       else if (item.meta.periodo === "week") metaFeita = principalSemana;
       else metaFeita = principalHoje;
     }

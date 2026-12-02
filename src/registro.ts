@@ -590,10 +590,11 @@ async function textoRegistro(
   const linha = (await habitos.progresso(env, data)).find((l) => l.item.id === item.id);
   if (!linha) return cabeca;
 
-  if (linha.meta?.modo === "sessions") {
+  if (linha.meta?.modo === "sessions" || linha.meta?.modo === "days") {
+    const unidade = linha.meta.modo === "sessions" ? "sessões" : "vezes";
     return `${cabeca}\nEsta semana: ${formatar(linha.meta_feita)} de ${formatar(
       linha.meta.valor
-    )}`;
+    )} ${unidade}`;
   }
   if (linha.meta?.periodo === "day") {
     return `${cabeca}\nHoje: ${formatar(linha.valores[0].hoje)} / ${formatar(

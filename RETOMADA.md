@@ -150,6 +150,21 @@ da conversa.
   `reminder 13`, `habit 7`, `checkin_message 11`, `pending_input 0` (iguais).
 - Deploy `b5738b67`; sem migração.
 
+## Atualização 02/12/2026 — ajustes de meta semanal, edição e exclusão
+
+- Hábitos (exceto água diária e pares por sessão/lembrete, como pedal) passam a
+  suportar meta semanal por vezes (`target_mode=days`): cada dia com registro
+  conta 1 vez na semana, sem mínimo de valor.
+- Aba **Ajustes**: formulário cria/edita hábito (nome, unidade, valor padrão,
+  tipo de meta: vezes por semana / por dia / por semana soma / sessões por
+  semana / sem meta, emoji). Exclusão definitiva só se não houver eventos nem
+  check-ins históricos; com histórico, API retorna 409 e a tela orienta desativar.
+- API: `PATCH /api/habitos/:id` aceita campos de edição; `DELETE /api/habitos/:id`
+  aplica a trava de histórico. Sem migração.
+- Contagens antes/depois do deploy: `event 53`, `checkin 13`, `reminder_log 6`,
+  `reminder 13`, `habit 9`, `checkin_message 11`, `pending_input 0` (iguais).
+- Deploy `298d5820`; sem migração.
+
 ---
 
 ## 1. Estado agora
@@ -162,14 +177,14 @@ da conversa.
 | Cron | **ligado**: `*/10 * * * *` UTC = lembretes 09:00–20:50 + resumo de domingo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
 | Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
-| Deploy | `b5738b67-c4dd-4b72-9666-25e6063e851d` |
+| Deploy | `298d5820-d871-43f7-b956-18e6ba619877` |
 | Git | branch `main`, alterações desta fase prontas para commit |
 
 Produção depois do deploy:
 
 ```
 event = 53   checkin = 13   reminder = 13
-reminder_log = 6   checkin_message = 11   habit = 7   pending_input = 0
+reminder_log = 6   checkin_message = 11   habit = 9   pending_input = 0
 ```
 
 ### Ponto de restauração

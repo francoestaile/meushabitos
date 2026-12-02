@@ -245,10 +245,11 @@ async function recarregarAjustes() {
 function placar(linha) {
   const meta = linha.meta;
   if (!meta) return null;
-  if (meta.modo === "sessions") {
-    return `${fmt(linha.meta_feita)} de ${fmt(meta.valor)} ${
-      meta.valor === 1 ? "sessão" : "sessões"
-    } esta semana`;
+  if (meta.modo === "sessions" || meta.modo === "days") {
+    const unidade = meta.modo === "sessions"
+      ? (meta.valor === 1 ? "sessão" : "sessões")
+      : (meta.valor === 1 ? "vez" : "vezes");
+    return `${fmt(linha.meta_feita)} de ${fmt(meta.valor)} ${unidade} esta semana`;
   }
   const principal = linha.valores[0] ?? { hoje: 0, semana: 0 };
   const feito = meta.periodo === "week" ? principal.semana : principal.hoje;
@@ -258,7 +259,7 @@ function placar(linha) {
 function percentual(linha) {
   const meta = linha.meta;
   if (!meta || meta.valor <= 0) return null;
-  if (meta.modo === "sessions") {
+  if (meta.modo === "sessions" || meta.modo === "days") {
     return Math.min(100, Math.round((linha.meta_feita / meta.valor) * 100));
   }
   const principal = linha.valores[0] ?? { hoje: 0, semana: 0 };
@@ -438,6 +439,8 @@ function nivelDia(hab, dia) {
   } else if (meta.modo === "sessions") {
     const alvoDia = Math.max(1, Number(meta.valor) / 7);
     pct = (sessoes / alvoDia) * 100;
+  } else if (meta.modo === "days") {
+    pct = valor > 0 ? 100 : 0;
   } else if (meta.periodo === "week") {
     pct = (valor / Math.max(1, Number(meta.valor) / 7)) * 100;
   } else {
@@ -465,9 +468,10 @@ function renderStatsHabito(hab) {
   const dias = estado.stats?.dias?.length ?? 0;
   const tiles = [];
 
-  if (hab.meta?.modo === "sessions") {
-    tiles.push([`${fmt(hab.sessoes_semana)} / ${fmt(hab.meta.valor)}`, "sessões esta semana"]);
-    tiles.push([fmt(hab.sessoes), "sessões no período"]);
+  if (hab.meta?.modo === "sessions" || hab.meta?.modo === "days") {
+    const unidade = hab.meta.modo === "sessions" ? "sessões" : "vezes";
+    tiles.push([`${fmt(hab.sessoes_semana)} / ${fmt(hab.meta.valor)}`, `${unidade} esta semana`]);
+    tiles.push([fmt(hab.meta.modo === "sessions" ? hab.sessoes : hab.dias_na_meta), hab.meta.modo === "sessions" ? "sessões no período" : "dias com registro"]);
     tiles.push([fmt(hab.sequencia), "semanas na meta"]);
     tiles.push([`${hab.semanas_na_meta} / 4`, "das últimas 4 semanas"]);
   } else if (hab.meta?.periodo === "week") {
@@ -572,6 +576,7 @@ function renderProgresso() {
 function metaTexto(h) {
   if (!h.meta) return "sem meta";
   if (h.meta.modo === "sessions") return `${fmt(h.meta.valor)} sessões/semana`;
+  if (h.meta.modo === "days") return `${fmt(h.meta.valor)} vezes/semana`;
   return h.meta.periodo === "week"
     ? `${fmt(h.meta.valor)} ${h.unit}/semana`
     : `${fmt(h.meta.valor)} ${h.unit}/dia`;
@@ -595,12 +600,16 @@ function renderHabitos(pais) {
           <strong>${esc(h.emoji || "•")} ${esc(h.label)}</strong>
           <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(
         h.unit
-      )} · ${esc(metaTexto(h))}</span>
+      )}${h.default_value ? ` · padrão ${fmt(h.default_value)}` : ""} · ${esc(metaTexto(h))}</span>
         </div>
-        <button class="botao-fantasma" type="button"
-                data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
-          ${h.active ? "desativar" : "ativar"}
-        </button>
+        <div class="acoes-linha">
+          <button class="botao-fantasma" type="button" data-habito-editar="${esc(h.id)}">editar</button>
+          <button class="botao-fantasma" type="button"
+                  data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
+            ${h.active ? "desativar" : "ativar"}
+          </button>
+          <button class="botao-fantasma perigo" type="button" data-habito-del="${esc(h.id)}">excluir</button>
+        </div>
       </li>`
     )
     .join("");
@@ -838,48 +847,142 @@ $("#heatmap").addEventListener("click", (ev) => {
   });
 });
 
+
+
+function limparFormHabito() {
+  const form = $("#form-habito");
+  if (!form) return;
+  form.reset();
+  form.querySelector("input[name=id]").value = "";
+  const sel = form.querySelector("select[name=meta_tipo]");
+  if (sel) sel.value = "days";
+  $("#titulo-form-habito").textContent = "Novo hábito";
+  $("#btn-salvar-habito").textContent = "Criar hábito";
+  const btn = $("#cancelar-edicao-habito");
+  if (btn) btn.hidden = true;
+}
+
+$("#cancelar-edicao-habito").addEventListener("click", () => {
+  limparFormHabito();
+});
+
 $("#habitos-lista").addEventListener("click", (ev) => {
-  const botao = ev.target.closest("[data-habito-toggle]");
-  if (!botao) return;
-  const id = botao.dataset.habitoToggle;
-  const ativo = botao.dataset.ativo !== "1";
-  comTrava(async () => {
-    await api(`/api/habitos/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ active: ativo }),
+  const btnDel = ev.target.closest("[data-habito-del]");
+  if (btnDel) {
+    const id = btnDel.dataset.habitoDel;
+    if (!confirm("Excluir este hábito definitivamente? Só funciona se não houver registros.")) return;
+    comTrava(async () => {
+      try {
+        await api(`/api/habitos/${encodeURIComponent(id)}`, { method: "DELETE" });
+        aviso("Hábito excluído.");
+        limparFormHabito();
+        await recarregarAjustes();
+      } catch (e) {
+        if (e.message !== "nao autorizado") aviso(e.message, "erro");
+      }
     });
-    aviso(ativo ? "Hábito ativado." : "Hábito desativado.");
-    await recarregarAjustes();
-  });
+    return;
+  }
+
+  const botao = ev.target.closest("[data-habito-toggle]");
+  if (botao) {
+    const id = botao.dataset.habitoToggle;
+    const ativo = botao.dataset.ativo !== "1";
+    comTrava(async () => {
+      await api(`/api/habitos/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: ativo }),
+      });
+      aviso(ativo ? "Hábito ativado." : "Hábito desativado.");
+      await recarregarAjustes();
+    });
+    return;
+  }
+
+  const btnEdit = ev.target.closest("[data-habito-editar]");
+  if (btnEdit) {
+    const id = btnEdit.dataset.habitoEditar;
+    const h = (estado.habitos || []).find((x) => x.id === id);
+    if (!h) return;
+    const form = $("#form-habito");
+    form.querySelector("input[name=id]").value = h.id;
+    form.querySelector("input[name=label]").value = h.label || "";
+    form.querySelector("input[name=unit]").value = h.unit || "";
+    form.querySelector("input[name=default_value]").value =
+      h.default_value != null ? String(h.default_value) : "";
+    form.querySelector("input[name=meta]").value =
+      h.meta && h.meta.valor != null ? String(h.meta.valor) : "";
+    const sel = form.querySelector("select[name=meta_tipo]");
+    if (sel) {
+      if (!h.meta) sel.value = "none";
+      else if (h.meta.modo === "days") sel.value = "days";
+      else if (h.meta.modo === "sessions") sel.value = "sessions";
+      else if (h.meta.periodo === "day") sel.value = "sum_day";
+      else sel.value = "sum_week";
+    }
+    form.querySelector("input[name=emoji]").value = h.emoji || "";
+    $("#titulo-form-habito").textContent = "Editar hábito";
+    $("#btn-salvar-habito").textContent = "Salvar alterações";
+    $("#cancelar-edicao-habito").hidden = false;
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
 });
 
 $("#form-habito").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const form = ev.target;
   const dados = new FormData(form);
+  const id = String(dados.get("id") || "").trim();
   const label = String(dados.get("label") || "").trim();
   const unit = String(dados.get("unit") || "").trim();
   const metaRaw = String(dados.get("meta") || "").replace(",", ".").trim();
+  const defRaw = String(dados.get("default_value") || "").replace(",", ".").trim();
   const emoji = String(dados.get("emoji") || "").trim();
   if (!label || !unit) return;
 
   const corpo = { label, unit };
   if (emoji) corpo.emoji = emoji;
-  if (metaRaw) {
+  else corpo.emoji = "";
+
+  if (defRaw) {
+    const v = Number(defRaw);
+    if (!Number.isFinite(v) || v <= 0) {
+      aviso("O valor padrão precisa ser maior que zero.", "erro");
+      return;
+    }
+    corpo.default_value = v;
+  } else {
+    corpo.default_value = null;
+  }
+
+  const metaTipo = String(dados.get("meta_tipo") || "days");
+  if (metaTipo === "none" || !metaRaw) {
+    corpo.meta = null;
+  } else {
     const valor = Number(metaRaw);
     if (!Number.isFinite(valor) || valor <= 0) {
       aviso("A meta precisa ser maior que zero.", "erro");
       return;
     }
-    corpo.target_value = valor;
-    corpo.target_period = "day";
-    corpo.target_mode = "sum";
+    if (metaTipo === "sum_day") corpo.meta = { valor, periodo: "day", modo: "sum" };
+    else if (metaTipo === "sum_week") corpo.meta = { valor, periodo: "week", modo: "sum" };
+    else if (metaTipo === "sessions") corpo.meta = { valor, periodo: "week", modo: "sessions" };
+    else corpo.meta = { valor, periodo: "week", modo: "days" };
   }
 
   comTrava(async () => {
-    await api("/api/habitos", { method: "POST", body: JSON.stringify(corpo) });
-    form.reset();
-    aviso("Hábito criado.");
+    if (id) {
+      await api(`/api/habitos/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(corpo),
+      });
+      aviso("Hábito atualizado.");
+    } else {
+      await api("/api/habitos", { method: "POST", body: JSON.stringify(corpo) });
+      aviso("Hábito criado.");
+    }
+    limparFormHabito();
     await recarregarAjustes();
   });
 });

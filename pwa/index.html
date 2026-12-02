@@ -78,8 +78,9 @@
           <h2 class="titulo-secao">Hábitos</h2>
           <ul id="habitos-lista" class="gestao"></ul>
 
-          <h2 class="titulo-secao">Novo hábito</h2>
+          <h2 class="titulo-secao" id="titulo-form-habito">Novo hábito</h2>
           <form id="form-habito" class="form-gestao">
+            <input type="hidden" name="id" value="" />
             <label class="campo compacto">
               <span>Nome</span>
               <input name="label" required maxlength="40" placeholder="Alongamento" />
@@ -98,15 +99,32 @@
               </datalist>
             </label>
             <label class="campo compacto">
-              <span>Meta por dia (opcional)</span>
-              <input name="meta" type="number" min="0" step="any" inputmode="decimal" placeholder="30" />
+              <span>Valor padrão do registro</span>
+              <input name="default_value" type="number" min="0" step="any" inputmode="decimal" placeholder="20" />
+            </label>
+            <label class="campo compacto">
+              <span>Tipo de meta</span>
+              <select name="meta_tipo">
+                <option value="days">Vezes por semana</option>
+                <option value="sum_day">Por dia (soma)</option>
+                <option value="sum_week">Por semana (soma)</option>
+                <option value="sessions">Sessões por semana</option>
+                <option value="none">Sem meta</option>
+              </select>
+            </label>
+            <label class="campo compacto">
+              <span>Valor da meta</span>
+              <input name="meta" type="number" min="0" step="any" inputmode="decimal" placeholder="3" />
             </label>
             <label class="campo compacto">
               <span>Emoji (opcional)</span>
               <input name="emoji" maxlength="8" placeholder="🧘" />
             </label>
-            <button class="botao" type="submit">Criar hábito</button>
-            <p class="suave dica">O apelido dos comandos é gerado do nome.</p>
+            <div class="acoes-form">
+              <button class="botao" type="submit" id="btn-salvar-habito">Criar hábito</button>
+              <button class="botao-fantasma" type="button" id="cancelar-edicao-habito" hidden>Cancelar</button>
+            </div>
+            <p class="suave dica">Cada dia registrado conta 1 vez na meta semanal. O apelido dos comandos é gerado do nome.</p>
           </form>
 
           <h2 class="titulo-secao">Lembretes</h2>

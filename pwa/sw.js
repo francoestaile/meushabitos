@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Service worker minimo: guarda a casca do app para abrir offline.
  *
  * Dados (/api/*) NUNCA entram no cache: sao sempre rede. Navegacao usa
@@ -7,7 +7,7 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v2";
+const CACHE = "habitos-v3";
 const CASCA = [
   "/",
   "/index.html",

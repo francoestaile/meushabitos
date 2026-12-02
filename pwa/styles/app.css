@@ -665,3 +665,21 @@ button.dia:focus-visible {
   outline: 2px solid var(--cor-ocre);
   outline-offset: 1px;
 }
+
+.acoes-linha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-self: end;
+}
+
+.acoes-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.botao-fantasma.perigo {
+  border-color: var(--cor-vermelho);
+  color: var(--cor-vermelho);
+}
