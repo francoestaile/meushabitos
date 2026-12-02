@@ -142,11 +142,18 @@ Local: copie `.dev.vars.example` para `.dev.vars` e preencha.
 - **Idempotencia.** `event.idempotency_key` e `UNIQUE`; o import usa
   `imp:{data}:{hora}:{habito}`, entao reexecutar e seguro.
 
+## Fases 2 e 3 (no ar)
+
+- Resposta por texto, `+30` (máx. 2), `/lembretes`, `/habito` e `/semana`.
+- Resumo de domingo em `settings.report_slot`, deduplicado em `relatorio_semanal`.
+- PWA em `/`: login por cookie HttpOnly, abas Hoje/Semana/Lembretes, manifest e
+  service worker. O token nunca vai para o localStorage.
+- Cron `*/10 * * * *` (UTC): lembretes na hora cheia + reenvio dos `+30`.
+
 ## Proximas fases
 
-1. `/tg` (webhook, botoes, idempotencia em duas camadas) + `POST /api/events`
-2. cron + cooldown de 45 min / max 2 pulos / `reminder_log`
-3. PWA: senha -> cookie, registro rapido, fila offline minima, apagar/restaurar
-4. `/stats` + heatmap + grafico por hora
-5. Pixel art no PWA
-6. Export semanal para o Sheets
+1. `/stats` + heatmap + gráfico por hora
+2. Fila offline do PWA e edição de registro
+3. Export semanal para o Sheets
+
+O passo a passo atualizado fica em `RETOMADA.md`.
