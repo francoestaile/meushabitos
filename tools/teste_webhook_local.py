@@ -259,9 +259,9 @@ def main():
     status, _ = update(mensagem("/desfazer", 12))
     conferir("POST /desfazer", status, 200)
     conferir(
-        "um evento visivel a menos",
+        "sessao inteira apagada (par min+km)",
         conta("select count(*) from event where deleted_at is null") - base["visiveis"],
-        3,
+        2,
     )
     conferir(
         "as 4 linhas continuam no banco",

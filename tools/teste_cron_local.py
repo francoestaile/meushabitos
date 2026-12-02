@@ -124,7 +124,14 @@ def decisao(r, habit_id):
 def limpar():
     d1("delete from reminder_log")
     d1("delete from checkin where slot is not null")
-    d1("delete from event where idempotency_key like 'teste:cron:%'")
+    # Eventos criados pelos testes locais. O historico importado usa 'imp:'.
+    d1(
+        "delete from event where idempotency_key like 'tg:%'"
+        " or idempotency_key like 'teste:%'"
+        " or idempotency_key like 'ajuste:%'"
+        " or idempotency_key like 'web:%'"
+    )
+    d1("delete from pending_input")
     d1("update settings set tg_chat_id = null where id = 1")
 
 

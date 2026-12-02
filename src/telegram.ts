@@ -80,19 +80,29 @@ export async function editar(
   }
 }
 
-/** Responder ao callback tira o "carregando" do botao. Falha antiga nao importa. */
-export async function responderCallback(env: Env, id: string, texto?: string): Promise<void> {
+/**
+ * Responder ao callback tira o "carregando" do botao. E cosmetico: falha aqui
+ * (token, rede, query velha) nunca pode impedir a gravacao, entao nao propaga.
+ */
+export async function responderCallback(
+  env: Env,
+  id: string,
+  texto?: string
+): Promise<void> {
   try {
     await api(env, "answerCallbackQuery", { callback_query_id: id, text: texto });
   } catch (e) {
-    if (e instanceof ErroTelegram && /query is too old|query ID is invalid/i.test(e.message)) return;
-    throw e;
+    console.warn(
+      "telegram: answerCallbackQuery:",
+      e instanceof Error ? e.message : String(e)
+    );
   }
 }
 
 export async function definirComandos(env: Env): Promise<void> {
   await api(env, "setMyCommands", {
     commands: [
+      { command: "registrar", description: "Registrar um habito (botoes)" },
       { command: "hoje", description: "Progresso e lembretes de hoje" },
       { command: "teste", description: "Envia um lembrete agora (teste)" },
       { command: "desfazer", description: "Apaga o ultimo registro" },

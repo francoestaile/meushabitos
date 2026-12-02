@@ -17,6 +17,8 @@ import * as tg from "./telegram";
 import { novoId } from "./ids";
 import { executar, type ResultadoCron } from "./scheduler";
 import { soltarDevidos, tecladoAgua } from "./fila";
+import * as habitos from "./habitos";
+import * as registro from "./registro";
 
 interface Mensagem {
   message_id: number;
@@ -38,13 +40,16 @@ interface Update {
 
 const AJUDA = [
   "Comandos:",
-  "/hoje - progresso e lembretes de hoje",
+  "/registrar - abre os botões de registro",
+  "/correr 5 30 - atalhos: /correr, /ler, /meditar, /agua, /pedalar",
+  "/hoje - progresso de hoje",
   "/teste agua - envia um lembrete de água agora",
   "/teste pedal - envia a pergunta do pedal agora",
   "/teste cron - roda o agendador agora (opcional: 14:00)",
   "/desfazer - apaga o último registro",
   "",
-  "Nos lembretes, os botões registram direto. Sem resposta = sem registro.",
+  "Nos atalhos, use 5km, 30min ou os dois: 5 30 (km e min).",
+  "Um número solto pergunta se é km ou min. Sem resposta = sem registro.",
 ].join("\n");
 
 // -----------------------------------------------------------------------------
@@ -148,7 +153,11 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
 
   const pend = await db.pendente(env, chatId);
   if (pend && !texto.startsWith("/")) {
-    await concluirAjuste(env, chatId, pend, texto);
+    if (pend.kind === "bike") {
+      await concluirAjuste(env, chatId, pend, texto);
+    } else {
+      await registro.continuar(env, chatId, m.message_id, pend, texto);
+    }
     return;
   }
 
@@ -158,6 +167,10 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
   }
   if (/^\/ajuda\b/.test(texto)) {
     await tg.enviar(env, chatId, AJUDA);
+    return;
+  }
+  if (/^\/registrar\b/.test(texto)) {
+    await registro.abrirMenu(env, chatId);
     return;
   }
   if (/^\/hoje\b/.test(texto)) {
@@ -181,6 +194,8 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
     await enviarTeste(env, chatId, alvo.startsWith("ped") ? "bike_min" : "water");
     return;
   }
+
+  if (await registro.atalho(env, chatId, texto, m.message_id)) return;
 
   await tg.enviar(env, chatId, `Não entendi.\n\n${AJUDA}`);
 }
@@ -217,27 +232,77 @@ function resumoCron(r: ResultadoCron): string {
   return linhas.join("\n");
 }
 
+function numero(v: number): string {
+  return Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, "");
+}
+
 async function textoHoje(env: Env): Promise<string> {
   const p = partesLocais(agoraSeg(), env.TIMEZONE);
   const r = await db.resumoDoDia(env, p.data);
-  const alvo = Number(env.WATER_TARGET);
-  const pct = alvo > 0 ? Math.round((r.agua / alvo) * 100) : 0;
+  const progresso = await habitos.progresso(env, p.data);
 
-  const linhas = [`📅 ${p.data}`, "", `💧 Água: ${r.agua} / ${alvo} ml (${pct}%)`];
+  const linhas = [`📅 ${p.data}`, ""];
 
-  if (r.slots.length) {
-    const simbolos = r.slots.map((s) => {
-      const icone = s.answer === "SIM" ? "✅" : s.answer === "NAO" ? "⏭" : "⏳";
-      return `${s.slot} ${icone}`;
-    });
-    linhas.push("   " + simbolos.join("  "));
-  }
+  for (const linha of progresso) {
+    const item = linha.item;
+    const emoji = item.emoji ?? "•";
 
-  if (r.sessoes > 0) {
-    const plural = r.sessoes === 1 ? "sessão" : "sessões";
-    linhas.push(`🚴 Pedal: ${r.bikeMin} min, ${r.bikeKm} km (${r.sessoes} ${plural})`);
-  } else {
-    linhas.push("🚴 Pedal: nada hoje");
+    if (item.id === "water") {
+      const alvo = linha.meta?.valor ?? Number(env.WATER_TARGET);
+      const total = linha.valores[0]?.hoje ?? 0;
+      const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
+      linhas.push(`💧 Água: ${numero(total)} / ${numero(alvo)} ml (${pct}%)`);
+      if (r.slots.length) {
+        const simbolos = r.slots.map((s) => {
+          const icone = s.answer === "SIM" ? "✅" : s.answer === "NAO" ? "⏭" : "⏳";
+          return `${s.slot} ${icone}`;
+        });
+        linhas.push("   " + simbolos.join("  "));
+      }
+      continue;
+    }
+
+    if (item.id === "bike_min") {
+      if (r.sessoes > 0) {
+        const plural = r.sessoes === 1 ? "sessão" : "sessões";
+        linhas.push(
+          `🚴 Pedal: ${numero(r.bikeMin)} min, ${numero(r.bikeKm)} km (${r.sessoes} ${plural})`
+        );
+      } else {
+        linhas.push("🚴 Pedal: nada hoje");
+      }
+      continue;
+    }
+
+    if (linha.meta?.modo === "sessions") {
+      linhas.push(
+        `${emoji} ${item.label}: ${numero(linha.meta_feita)} de ${numero(
+          linha.meta.valor
+        )} esta semana`
+      );
+      const hoje = linha.valores.filter((v) => v.hoje > 0);
+      if (hoje.length) {
+        linhas.push(
+          "   hoje: " + hoje.map((v) => `${numero(v.hoje)} ${v.unit}`).join(" + ")
+        );
+      }
+      continue;
+    }
+
+    if (linha.meta?.periodo === "day") {
+      const total = linha.valores[0]?.hoje ?? 0;
+      linhas.push(
+        `${emoji} ${item.label}: ${numero(total)} / ${numero(linha.meta.valor)} ${item.unit}`
+      );
+      continue;
+    }
+
+    const total = linha.valores[0]?.hoje ?? 0;
+    linhas.push(
+      `${emoji} ${item.label}: ${
+        total > 0 ? `${numero(total)} ${item.unit}` : "nada hoje"
+      }`
+    );
   }
 
   return linhas.join("\n");
@@ -249,17 +314,33 @@ async function desfazer(env: Env, chatId: string): Promise<void> {
     await tg.enviar(env, chatId, "Não há nada para desfazer.");
     return;
   }
+
+  const hab = await db.carregarHabito(env, ev.habit_id);
+  const nome = hab?.label ?? ev.habit_id;
+
+  // Corrida/pedal gravam dois eventos com o mesmo `session_id`: desfazer meia
+  // sessao deixaria min sem km no historico.
+  if (ev.session_id) {
+    const total = await db.apagarSessao(env, ev.session_id);
+    if (!total) {
+      await tg.enviar(env, chatId, "Esse registro já estava apagado.");
+      return;
+    }
+    const plural = total === 1 ? "registro" : "registros";
+    await tg.enviar(env, chatId, `Desfeito: ${nome} (${total} ${plural}).`);
+    return;
+  }
+
   const ok = await db.apagarEvento(env, ev.id);
   if (!ok) {
     await tg.enviar(env, chatId, "Esse registro já estava apagado.");
     return;
   }
-  const hab = await db.carregarHabito(env, ev.habit_id);
   const hora = horaLocal(ev.occurred_at, env.TIMEZONE);
   await tg.enviar(
     env,
     chatId,
-    `Desfeito: ${ev.value} ${hab?.unit ?? ""} de ${hab?.label ?? ev.habit_id} às ${hora}.`
+    `Desfeito: ${ev.value} ${hab?.unit ?? ""} de ${nome} às ${hora}.`
   );
 }
 
@@ -275,6 +356,8 @@ async function tratarCallback(env: Env, cq: Callback): Promise<void> {
     await tg.responderCallback(env, cq.id);
     return;
   }
+
+  if (await registro.tratarCallback(env, cq)) return;
 
   const m = /^c:([A-Za-z0-9_]+):([a-z0-9]+)$/.exec(cq.data ?? "");
   if (!m) {
@@ -495,7 +578,9 @@ async function concluirAjuste(
     return;
   }
 
-  const c = await db.carregarCheckin(env, pend.checkin_id);
+  const c = pend.checkin_id
+    ? await db.carregarCheckin(env, pend.checkin_id)
+    : null;
   if (!c) {
     await db.limparPendente(env, chatId);
     await tg.enviar(env, chatId, "Esse lembrete expirou.");

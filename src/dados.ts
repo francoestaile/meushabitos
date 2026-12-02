@@ -213,6 +213,21 @@ export async function inserirEvento(
   return row?.id ?? null;
 }
 
+/**
+ * Grava 1..n eventos como uma sessao. `batch` e transacional no D1: ou entra
+ * tudo, ou nada. Devolve quantas linhas entraram de verdade — 0 significa que
+ * todas ja existiam pela chave de idempotencia (reentrega do Telegram).
+ */
+export async function inserirSessao(
+  env: Env,
+  eventos: NovoEvento[]
+): Promise<number> {
+  if (!eventos.length) return 0;
+  const lote = eventos.map((e) => eventoStmt(env, e));
+  const resultados = await env.DB.batch(lote);
+  return resultados.reduce((n, r) => n + Number(r.meta.changes ?? 0), 0);
+}
+
 export async function totalHoje(
   env: Env,
   habitId: string,
@@ -283,14 +298,18 @@ export interface EventoResumo {
   value: number;
   occurred_at: number;
   local_date: string;
+  session_id: string | null;
 }
 
 export async function ultimoEvento(env: Env): Promise<EventoResumo | null> {
+  // `rowid` e a ordem real de insercao: dois eventos no mesmo segundo (par de
+  // corrida) empatam em occurred_at/created_at, e o /desfazer precisa pegar o
+  // ultimo que entrou, nao um qualquer.
   return env.DB.prepare(
-    `select id, habit_id, value, occurred_at, local_date
+    `select id, habit_id, value, occurred_at, local_date, session_id
        from event
       where deleted_at is null
-      order by occurred_at desc, created_at desc
+      order by rowid desc
       limit 1`
   ).first<EventoResumo>();
 }
@@ -304,6 +323,20 @@ export async function apagarEvento(env: Env, id: string): Promise<boolean> {
   return (r.meta.changes ?? 0) > 0;
 }
 
+/**
+ * Desfaz uma sessao inteira (corrida/pedal gravam dois eventos). E o que o
+ * `/desfazer` usa: apagar meia sessao deixaria min sem km no historico.
+ */
+export async function apagarSessao(env: Env, sessaoId: string): Promise<number> {
+  const r = await env.DB.prepare(
+    `update event set deleted_at = ?
+      where session_id = ? and deleted_at is null`
+  )
+    .bind(agoraSeg(), sessaoId)
+    .run();
+  return Number(r.meta.changes ?? 0);
+}
+
 export async function restaurarEvento(env: Env, id: string): Promise<boolean> {
   const r = await env.DB.prepare(
     "update event set deleted_at = null where id = ? and deleted_at is not null"
@@ -315,8 +348,11 @@ export async function restaurarEvento(env: Env, id: string): Promise<boolean> {
 
 export interface Pendente {
   chat_id: string;
-  checkin_id: string;
+  checkin_id: string | null;
+  habit_id: string | null;
   kind: string;
+  step: string | null;
+  payload: string | null;
   created_at: number;
 }
 
@@ -346,6 +382,51 @@ export async function salvarPendente(
 
 export async function limparPendente(env: Env, chatId: string): Promise<void> {
   await env.DB.prepare("delete from pending_input where chat_id = ?").bind(chatId).run();
+}
+
+/**
+ * Pendencia do registro livre (valor, escolha de unidade, assistente de
+ * habito). Convive com a do ajuste do pedal porque `chat_id` e unico: a nova
+ * substitui a antiga.
+ */
+export async function salvarPendenteRegistro(
+  env: Env,
+  chatId: string,
+  habitId: string,
+  kind: string,
+  payload: string | null
+): Promise<void> {
+  await env.DB.prepare(
+    `insert into pending_input
+       (chat_id, checkin_id, habit_id, kind, step, payload, created_at)
+     values (?, null, ?, ?, null, ?, ?)
+     on conflict(chat_id) do update set
+       checkin_id = null,
+       habit_id = excluded.habit_id,
+       kind = excluded.kind,
+       step = null,
+       payload = excluded.payload,
+       created_at = excluded.created_at`
+  )
+    .bind(chatId, habitId, kind, payload, agoraSeg())
+    .run();
+}
+
+/**
+ * Reivindica a pendencia: quem apagar primeiro fica com ela. Sem isso, dois
+ * toques rapidos no botao "e km ou min?" gravariam dois registros.
+ */
+export async function consumirPendente(
+  env: Env,
+  chatId: string,
+  kind: string
+): Promise<Pendente | null> {
+  return env.DB.prepare(
+    `delete from pending_input where chat_id = ? and kind = ?
+     returning chat_id, checkin_id, habit_id, kind, step, payload, created_at`
+  )
+    .bind(chatId, kind)
+    .first<Pendente>();
 }
 
 export interface Habito {
