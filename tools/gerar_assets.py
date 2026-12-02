@@ -12,6 +12,8 @@ Saida padrao:
     pwa/assets/personagem_<nome>.png   272x256  (68x64 em 4x)
     pwa/assets/icone_<nome>.png         64x64   (16x16 em 4x)
     pwa/assets/favicon.png              32x32
+    pwa/assets/icone_192.png           192x192  (manifest)
+    pwa/assets/icone_512.png           512x512  (manifest)
     pwa/assets/som_pergaminho.wav
     pwa/styles/theme.css               variaveis CSS da paleta
 
@@ -89,6 +91,10 @@ def main():
 
     # favicon 32x32: a bandeja em 2x fica mais legivel que a 16x16 crua
     emitir(saida / "favicon.png", None, escala=2, img=pixelart.icone_bandeja())
+
+    # icones do manifest: 16x16 em 12x = 192, em 32x = 512
+    emitir(saida / "icone_192.png", None, escala=12, img=pixelart.icone_bandeja())
+    emitir(saida / "icone_512.png", None, escala=32, img=pixelart.icone_bandeja())
 
     # som
     emitir(saida / "som_pergaminho.wav", pixelart.gerar_som)

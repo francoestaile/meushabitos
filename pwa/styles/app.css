@@ -1,0 +1,439 @@
+/* Tela do PWA. Usa as variaveis de /styles/theme.css. */
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--cor-pergaminho);
+  color: var(--cor-texto);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.4;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+code {
+  background: var(--cor-pergaminho-mancha);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.9em;
+}
+
+.suave {
+  color: var(--cor-texto-suave);
+}
+
+/* ------------------------------------------------------------------ login */
+
+.tela-login {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.cartao-login {
+  width: 100%;
+  max-width: 380px;
+  display: grid;
+  gap: 12px;
+  text-align: center;
+  background: var(--cor-pergaminho);
+  border: 4px solid var(--cor-madeira);
+  border-radius: 8px;
+  box-shadow: 8px 8px 0 0 var(--cor-sombra);
+  padding: 24px;
+}
+
+.cartao-login img {
+  display: block;
+  margin: 0 auto;
+  width: 136px;
+  height: 128px;
+}
+
+.cartao-login h1 {
+  font-size: 1.6rem;
+}
+
+.campo {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.campo input {
+  padding: 10px 12px;
+  border: 2px solid var(--cor-pergaminho-borda);
+  border-radius: 6px;
+  background: #fff9ec;
+  color: var(--cor-texto);
+}
+
+.campo input:focus-visible,
+.outro input:focus-visible {
+  outline: 2px solid var(--cor-ocre);
+  outline-offset: 1px;
+}
+
+.erro {
+  color: var(--cor-vermelho);
+  font-weight: 600;
+  min-height: 1.2em;
+}
+
+/* -------------------------------------------------------------------- app */
+
+.app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 18px 16px 48px;
+}
+
+.topo {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.topo h1 {
+  font-size: 1.55rem;
+  line-height: 1.15;
+}
+
+.topo p {
+  font-size: 0.92rem;
+  text-transform: capitalize;
+}
+
+.topo-acoes {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ------------------------------------------------------------------- abas */
+
+.abas {
+  display: flex;
+  gap: 4px;
+  border-bottom: 3px solid var(--cor-madeira);
+  margin-bottom: 18px;
+}
+
+.abas button {
+  background: transparent;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  color: var(--cor-texto-suave);
+  cursor: pointer;
+  font-weight: 700;
+  padding: 9px 14px;
+}
+
+.abas button[aria-selected="true"] {
+  background: var(--cor-madeira);
+  color: var(--cor-botao-texto);
+}
+
+.abas button:focus-visible {
+  outline: 2px solid var(--cor-ocre);
+  outline-offset: -2px;
+}
+
+/* ---------------------------------------------------------------- cartoes */
+
+.cartoes {
+  display: grid;
+  gap: 16px;
+}
+
+.cartao-habito {
+  background: var(--cor-pergaminho);
+  border: 3px solid var(--cor-madeira);
+  border-radius: 8px;
+  box-shadow: 6px 6px 0 0 var(--cor-sombra);
+  padding: 14px;
+}
+
+.cartao-habito.bateu {
+  border-color: var(--cor-verde);
+}
+
+.cartao-habito header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.emoji {
+  font-size: 1.7rem;
+  line-height: 1;
+  margin-top: 1px;
+}
+
+.rotulo {
+  flex: 1;
+  min-width: 0;
+}
+
+.rotulo h3 {
+  font-size: 1.08rem;
+  line-height: 1.2;
+}
+
+.placar {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.detalhe {
+  font-size: 0.85rem;
+  margin-top: 2px;
+}
+
+.selo {
+  background: var(--cor-ocre);
+  border-radius: 999px;
+  color: var(--cor-botao-texto);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+
+.selo.verde {
+  background: var(--cor-verde);
+}
+
+.barra {
+  background: var(--cor-pergaminho-borda);
+  border-radius: 999px;
+  height: 10px;
+  margin-top: 10px;
+  overflow: hidden;
+}
+
+.barra span {
+  background: var(--cor-verde);
+  display: block;
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.botao {
+  background: var(--cor-madeira);
+  border: 2px solid var(--cor-sombra);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 0 var(--cor-sombra);
+  color: var(--cor-botao-texto);
+  cursor: pointer;
+  font-weight: 700;
+  padding: 8px 12px;
+}
+
+.botao:active {
+  box-shadow: none;
+  transform: translate(2px, 2px);
+}
+
+.botao-fantasma {
+  background: transparent;
+  border: 2px solid var(--cor-madeira);
+  border-radius: 6px;
+  color: var(--cor-madeira);
+  cursor: pointer;
+  font-weight: 700;
+  padding: 6px 10px;
+}
+
+.outro {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.outro input {
+  background: #fff9ec;
+  border: 2px solid var(--cor-pergaminho-borda);
+  border-radius: 6px;
+  color: var(--cor-texto);
+  padding: 6px 8px;
+  width: 84px;
+}
+
+body.ocupado button {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+/* --------------------------------------------------------------- registros */
+
+.titulo-secao {
+  font-size: 1rem;
+  margin: 26px 0 10px;
+}
+
+.eventos,
+.lembretes {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.evento {
+  align-items: baseline;
+  background: var(--cor-pergaminho);
+  border: 2px solid var(--cor-pergaminho-borda);
+  border-radius: 6px;
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.evento .hora {
+  color: var(--cor-texto-suave);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 44px;
+}
+
+.evento .descricao {
+  flex: 1;
+  min-width: 0;
+}
+
+.remover {
+  background: transparent;
+  border: 0;
+  color: var(--cor-vermelho);
+  cursor: pointer;
+  font-size: 1.45rem;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.vazio {
+  border: 2px dashed var(--cor-pergaminho-borda);
+  border-radius: 6px;
+  padding: 14px;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ semana */
+
+.texto-semana {
+  background: var(--cor-pergaminho);
+  border: 3px solid var(--cor-madeira);
+  border-radius: 8px;
+  box-shadow: 6px 6px 0 0 var(--cor-sombra);
+  padding: 16px;
+}
+
+.semana-topo {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.texto-semana-linhas {
+  font-size: 0.98rem;
+  line-height: 1.65;
+}
+
+.dica {
+  font-size: 0.85rem;
+  margin-top: 12px;
+}
+
+/* --------------------------------------------------------------- lembretes */
+
+.lembrete {
+  background: var(--cor-pergaminho);
+  border: 2px solid var(--cor-pergaminho-borda);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.lembrete-topo {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: space-between;
+}
+
+.lembrete .slots {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
+/* ------------------------------------------------------------------- aviso */
+
+.aviso {
+  background: var(--cor-sombra);
+  border-radius: 8px;
+  bottom: 18px;
+  box-shadow: 3px 3px 0 0 rgba(0, 0, 0, 0.25);
+  color: var(--cor-botao-texto);
+  font-weight: 600;
+  left: 50%;
+  max-width: 90vw;
+  padding: 10px 16px;
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 20;
+}
+
+.aviso.erro {
+  background: var(--cor-vermelho);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barra span {
+    transition: none;
+  }
+}

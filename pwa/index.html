@@ -2,69 +2,72 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#5C3A21" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Hábitos</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/assets/favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/icone_192.png" />
     <link rel="stylesheet" href="/styles/theme.css" />
-    <style>
-      html, body {
-        margin: 0;
-        min-height: 100%;
-        background: var(--cor-pergaminho);
-        color: var(--cor-texto);
-        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      }
-      body {
-        display: grid;
-        place-items: center;
-        padding: 24px;
-        box-sizing: border-box;
-      }
-      .cartao {
-        max-width: 420px;
-        text-align: center;
-        background: var(--cor-pergaminho);
-        border: 4px solid var(--cor-madeira);
-        border-radius: 8px;
-        padding: 28px 24px 24px;
-        box-shadow: 8px 8px 0 0 var(--cor-sombra);
-      }
-      img {
-        width: 136px;
-        height: 128px;
-      }
-      h1 {
-        font-size: 1.5rem;
-        margin: 8px 0 4px;
-        letter-spacing: 0.04em;
-      }
-      p {
-        margin: 8px 0 0;
-        color: var(--cor-texto-suave);
-        line-height: 1.5;
-      }
-      .tag {
-        display: inline-block;
-        margin-top: 18px;
-        padding: 4px 10px;
-        border-radius: 999px;
-        background: var(--cor-verde);
-        color: var(--cor-botao-texto);
-        font-size: 0.75rem;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-      }
-    </style>
+    <link rel="stylesheet" href="/styles/app.css" />
   </head>
   <body>
-    <main class="cartao">
-      <img class="pixel" src="/assets/personagem_etezinho.png" alt="" />
-      <h1>Hábitos</h1>
-      <p>
-        O painel com o heatmap chega na fase 4. Por enquanto, os registros
-        acontecem no Telegram.
-      </p>
-      <span class="tag">fase 1 no ar</span>
-    </main>
+    <div id="login" class="tela-login" hidden>
+      <form id="form-login" class="cartao-login" autocomplete="on">
+        <img class="pixel" src="/assets/personagem_urso.png" alt="" width="136" height="128" />
+        <h1>Hábitos</h1>
+        <p class="suave">Entre com o token do app. Ele fica guardado só no cookie.</p>
+        <label class="campo">
+          <span>Token</span>
+          <input id="token" name="token" type="password" autocomplete="current-password" required />
+        </label>
+        <button class="botao" type="submit">Entrar</button>
+        <p id="login-erro" class="erro" role="alert"></p>
+      </form>
+    </div>
+
+    <div id="app" class="app" hidden>
+      <header class="topo">
+        <div>
+          <h1 id="titulo-data">Hoje</h1>
+          <p id="subtitulo" class="suave"></p>
+        </div>
+        <div class="topo-acoes">
+          <button id="atualizar" class="botao-fantasma" type="button" title="Atualizar">↻</button>
+          <button id="sair" class="botao-fantasma" type="button">Sair</button>
+        </div>
+      </header>
+
+      <nav class="abas" role="tablist" aria-label="Seções">
+        <button type="button" role="tab" data-aba="hoje" aria-selected="true">Hoje</button>
+        <button type="button" role="tab" data-aba="semana" aria-selected="false">Semana</button>
+        <button type="button" role="tab" data-aba="lembretes" aria-selected="false">Lembretes</button>
+      </nav>
+
+      <main>
+        <section id="aba-hoje" class="aba">
+          <div id="cartoes" class="cartoes"></div>
+          <h2 class="titulo-secao">Registros de hoje</h2>
+          <ul id="eventos" class="eventos"></ul>
+        </section>
+
+        <section id="aba-semana" class="aba" hidden>
+          <div id="semana" class="texto-semana"></div>
+        </section>
+
+        <section id="aba-lembretes" class="aba" hidden>
+          <p class="suave dica">
+            Horários mudam pelo Telegram, com <code>/lembrete</code>. Aqui é só leitura.
+          </p>
+          <ul id="lembretes" class="lembretes"></ul>
+        </section>
+      </main>
+
+      <div id="aviso" class="aviso" role="status" hidden></div>
+    </div>
+
+    <script src="/app.js" type="module"></script>
   </body>
 </html>

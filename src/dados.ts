@@ -495,6 +495,17 @@ export async function apagarSessao(env: Env, sessaoId: string): Promise<number> 
   return Number(r.meta.changes ?? 0);
 }
 
+/** Desfaz o desfazer: restaura todos os eventos apagados da sessao. */
+export async function restaurarSessao(env: Env, sessaoId: string): Promise<number> {
+  const r = await env.DB.prepare(
+    `update event set deleted_at = null
+      where session_id = ? and deleted_at is not null`
+  )
+    .bind(sessaoId)
+    .run();
+  return Number(r.meta.changes ?? 0);
+}
+
 export async function restaurarEvento(env: Env, id: string): Promise<boolean> {
   const r = await env.DB.prepare(
     "update event set deleted_at = null where id = ? and deleted_at is not null"

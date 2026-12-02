@@ -4,14 +4,23 @@
  * Rotas:
  *   GET  /health          sonda do banco (sem auth)
  *   POST /tg              webhook do Telegram (secret_token)
- *   POST /api/events      cria evento    (Bearer APP_TOKEN)
- *   PATCH /api/events/:id apaga/restaura (Bearer APP_TOKEN)
- *   POST /api/scheduler   dispara o cron na mao (Bearer APP_TOKEN)
+ *   POST /api/login       troca APP_TOKEN por cookie HttpOnly
+ *   POST /api/logout      apaga o cookie
+ *   GET  /api/me          confere a sessao
+ *   GET  /api/hoje        habitos, metas e eventos do dia
+ *   GET  /api/semana      resumo da semana ISO
+ *   GET  /api/lembretes   lembretes ativos (leitura)
+ *   GET  /api/config      fuso, meta de agua e horario do resumo
+ *   POST /api/events      cria evento    (Bearer ou cookie)
+ *   PATCH /api/events/:id apaga/restaura (Bearer ou cookie)
+ *   PATCH /api/sessoes/:id apaga/restaura a sessao de par
+ *   POST /api/scheduler   dispara o cron na mao (Bearer)
+ *   POST /api/summary     dispara o resumo de domingo (Bearer)
  *   *                     cai nos assets do PWA
  *
- * O cron (`*\/10 12-23 * * *` UTC = 09:00..20:50 em Sao Paulo) chama
- * `scheduled`. O slot do lembrete continua horario; os runs extras reenviam
- * os "+30".
+ * O cron (`*\/10 * * * *` UTC) chama `scheduled`. O slot do lembrete continua
+ * horario; os runs extras reenviam os "+30". O resumo de domingo usa o mesmo
+ * cron e so envia quando o horario local bate com `settings.report_slot`.
  */
 
 import type { Env } from "./env";
@@ -19,6 +28,7 @@ import { json } from "./env";
 import { api } from "./api";
 import { webhook } from "./tg";
 import { executar } from "./scheduler";
+import { executar as executarResumo } from "./resumo";
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -52,6 +62,13 @@ export default {
           "enviados",
           r.enviados
         );
+      })
+    );
+    ctx.waitUntil(
+      executarResumo(env, Math.floor(ms / 1000)).then((r) => {
+        if (r.enviado || r.motivo !== "fora_do_horario") {
+          console.log("resumo", r.semana, r.motivo);
+        }
       })
     );
   },
