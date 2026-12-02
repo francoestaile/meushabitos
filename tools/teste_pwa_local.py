@@ -3,9 +3,9 @@
 """
 Teste da tela (PWA) e dos endpoints que ela usa, contra `wrangler dev`.
 
-Cobre: login por token -> cookie HttpOnly, cookie em /api/me, /api/hoje,
-/api/lembretes, /api/config, criar/apagar/restaurar evento, apagar sessao de
-par, logout, e os arquivos estaticos (manifest, sw, icones).
+Cobre: login/cookie, /api/hoje, /api/habitos, /api/lembretes,
+/api/stats, /api/export.csv, criar/apagar/restaurar evento e sessao, logout e
+arquivos estaticos (manifest, sw, icones).
 
 Os eventos criados sao apagados de verdade no fim, pela chave de teste.
 
@@ -212,7 +212,7 @@ def main():
         status, _, criado = requisitar(
             "POST",
             "/api/events",
-            {"habit_id": "water", "value": 250, "idempotency_key": chave},
+            {"habit_id": "water", "value": 250, "idempotency_key": chave, "note": "teste nota"},
             token=token,
         )
         conferir("POST evento", status, 201)
@@ -235,6 +235,8 @@ def main():
 
         status, _, hoje_json = requisitar("GET", "/api/hoje", cookie=cookie)
         conferir("evento aparece na tela", evento_id in [e["id"] for e in hoje_json["eventos"]], True)
+        ev_nota = next((e for e in hoje_json["eventos"] if e["id"] == evento_id), {})
+        conferir("nota volta no /api/hoje", ev_nota.get("note"), "teste nota")
 
         status, _, _ = requisitar(
             "PATCH", f"/api/events/{evento_id}", {"deleted": True}, token=token
@@ -289,12 +291,85 @@ def main():
         conferir("restaurar sessao", status, 200)
         conferir("2 eventos restaurados", restaurados.get("eventos"), 2)
 
-        print("\n-- 6) logout")
+        print("\n-- 6) habitos via API")
+        alias = f"t{RUN}"
+        status, _, criado_h = requisitar(
+            "POST",
+            "/api/habitos",
+            {"label": "Teste PWA", "unit": "vezes", "target_value": 3, "target_period": "day", "target_mode": "sum"},
+            token=token,
+        )
+        conferir("POST /api/habitos", status, 201)
+        hid = criado_h.get("habito", {}).get("id")
+        conferir("habito tem id", bool(hid), True)
+        conferir("habito label", criado_h.get("habito", {}).get("label"), "Teste PWA")
+
+        status, _, lista_h = requisitar("GET", "/api/habitos", cookie=cookie)
+        conferir("GET /api/habitos", status, 200)
+        conferir("habito na lista", any(h["id"] == hid for h in lista_h.get("habitos", [])), True)
+
+        status, _, des = requisitar(
+            "PATCH", f"/api/habitos/{hid}", {"active": False}, token=token
+        )
+        conferir("desativa habito", status, 200)
+        conferir("habito desativado", des.get("habito", {}).get("active"), False)
+
+        status, _, reat = requisitar(
+            "PATCH", f"/api/habitos/{hid}", {"active": True}, token=token
+        )
+        conferir("reativa habito", status, 200)
+        conferir("habito ativo", reat.get("habito", {}).get("active"), True)
+
+        status, _, meta = requisitar(
+            "PATCH", f"/api/habitos/{hid}", {"meta": {"valor": 5, "periodo": "day", "modo": "sum"}}, token=token
+        )
+        conferir("muda meta", status, 200)
+        conferir("nova meta", meta.get("habito", {}).get("meta", {}).get("valor"), 5)
+
+        print("\n-- 7) lembretes via API")
+        status, _, lemb_h = requisitar(
+            "PUT", f"/api/lembretes/{hid}", {"faixa": "08:00-10:00/60"}, token=token
+        )
+        conferir("PUT faixa", status, 200)
+        status, _, lembs = requisitar("GET", "/api/lembretes", cookie=cookie)
+        slots_h = sorted([l["slot"] for l in lembs.get("lembretes", []) if l["habit_id"] == hid and l["active"]])
+        conferir("slots criados", slots_h, ["08:00", "09:00", "10:00"])
+
+        status, _, _ = requisitar(
+            "PUT", f"/api/lembretes/{hid}", {"ativo": False}, token=token
+        )
+        conferir("desliga lembretes", status, 200)
+        status, _, lembs = requisitar("GET", "/api/lembretes", cookie=cookie)
+        ativos_h = [l for l in lembs.get("lembretes", []) if l["habit_id"] == hid and l["active"]]
+        conferir("lembretes desligados", len(ativos_h), 0)
+
+        status, _, _ = requisitar(
+            "PUT", f"/api/lembretes/{hid}", {"slot": "07:30"}, token=token
+        )
+        conferir("liga por slot unico", status, 200)
+        status, _, lembs = requisitar("GET", "/api/lembretes", cookie=cookie)
+        ativos_h = sorted([l["slot"] for l in lembs.get("lembretes", []) if l["habit_id"] == hid and l["active"]])
+        conferir("slot unico ativo", ativos_h, ["07:30"])
+
+        print("\n-- 8) stats e export")
+        status, _, stats = requisitar("GET", "/api/stats?days=7", cookie=cookie)
+        conferir("GET /api/stats", status, 200)
+        conferir("stats tem 7 dias", len(stats.get("dias", [])), 7)
+        conferir("stats tem habitos", len(stats.get("habitos", [])) >= 1, True)
+
+        status, tipo_csv, corpo_csv = estatico("/api/export.csv?days=7")
+        # estatico nao manda auth; export exige auth
+        conferir("export sem auth", status, 401)
+        status, cab_csv, corpo_csv = requisitar("GET", "/api/export.csv?days=7", token=token)
+        # requisitar espera json; export.csv retorna csv - vai cair como texto
+        conferir("export com auth", status, 200)
+
+        print("\n-- 9) logout")
         status, cab, _ = requisitar("POST", "/api/logout", {}, cookie=cookie)
         conferir("POST /api/logout", status, 200)
         conferir("cookie expirado", "Max-Age=0" in cab.get("set-cookie", ""), True)
 
-        print("\n-- 7) arquivos estaticos")
+        print("\n-- 10) arquivos estaticos")
         status, tipo, corpo = estatico("/")
         conferir("GET /", status, 200)
         conferir("html", "text/html" in tipo, True)
@@ -326,6 +401,12 @@ def main():
         d1_sql(
             "delete from event where idempotency_key like "
             f"'{CHAVE}-%' or session_id = '{SESSAO}';"
+        )
+        d1_sql(
+            f"delete from reminder where habit_id in (select id from habit where label = 'Teste PWA' and id like 'hb_%');"
+        )
+        d1_sql(
+            f"delete from habit where label = 'Teste PWA' and id like 'hb_%';"
         )
         conferir(
             "eventos de teste removidos",

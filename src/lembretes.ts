@@ -678,6 +678,80 @@ async function aplicarPlano(env: Env, plano: Plano): Promise<string> {
   }.`;
 }
 
+// -----------------------------------------------------------------------------
+// API do PWA: mesmas regras, sem a confirmacao por botoes
+// -----------------------------------------------------------------------------
+
+export interface LembreteListado extends ReminderFull {
+  label: string;
+  alias: string | null;
+  emoji: string | null;
+  habit_active: number;
+}
+
+export async function listar(env: Env): Promise<LembreteListado[]> {
+  const r = await env.DB.prepare(
+    `select ${COLUNAS.split(",")
+      .map((c) => `r.${c.trim()}`)
+      .join(", ")},
+            h.label, h.alias, h.emoji, h.active as habit_active
+       from reminder r
+       join habit h on h.id = r.habit_id
+      order by h.sort_order, r.slot`
+  ).all<LembreteListado>();
+  return r.results;
+}
+
+async function exigirHabito(env: Env, habitId: string) {
+  const h = await info(env, habitId);
+  if (!h) throw new ErroLembrete("Esse hábito não existe mais.");
+  return h;
+}
+
+export async function definirFaixa(
+  env: Env,
+  habitId: string,
+  spec: string
+): Promise<{ mensagem: string; desligados: number }> {
+  const h = await exigirHabito(env, habitId);
+  const faixa = parseFaixa(spec);
+  const r = await aplicarFaixa(env, habitId, faixa.slots);
+  return {
+    mensagem: `${h.label}: ${resumoFaixa(faixa)}. ${r.desligados} horário(s) fora da faixa desligado(s).`,
+    desligados: r.desligados,
+  };
+}
+
+export async function definirHorario(
+  env: Env,
+  habitId: string,
+  spec: string
+): Promise<{ mensagem: string; de: string | null }> {
+  const h = await exigirHabito(env, habitId);
+  const slot = parseHorario(spec);
+  const r = await aplicarHorario(env, habitId, slot);
+  return {
+    mensagem:
+      r.de && r.de !== slot
+        ? `${h.label}: lembrete movido de ${r.de} para ${slot}.`
+        : `${h.label}: lembrete definido em ${slot}.`,
+    de: r.de,
+  };
+}
+
+export async function definirLigado(
+  env: Env,
+  habitId: string,
+  ativo: boolean
+): Promise<{ mensagem: string; total: number }> {
+  const h = await exigirHabito(env, habitId);
+  const n = await definirAtivos(env, habitId, ativo);
+  return {
+    mensagem: `${h.label}: ${n} lembrete(s) ${ativo ? "ligado(s)" : "desligado(s)"}.`,
+    total: n,
+  };
+}
+
 async function consumirPlano(env: Env, chatId: string): Promise<Plano | null> {
   const p = await db.consumirPendente(env, chatId, "lembrete_confirmar");
   if (!p) return null;

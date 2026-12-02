@@ -60,17 +60,39 @@ interface Pedaco {
   unidade: string | null;
 }
 
-/** Lê "5,2km e 30 min" como [{5.2, km}, {30, min}]. */
-function lerPedacos(texto: string): Pedaco[] {
+const UNIDADES_CONHECIDAS = new Set(["km", "min", "ml", "pag", "vezes", "vez", "repeticoes", "repetição", "repeticoes", "repeticao", "serie", "series", "série", "séries"]);
+
+function pareceUnidade(bruto: string): boolean {
+  const n = normalizarUnidade(bruto);
+  if (UNIDADES_CONHECIDAS.has(n)) return true;
+  // aceita a forma normalizada por APELIDOS (km/min/ml/pag)
+  return ["km", "min", "ml", "pag"].includes(n);
+}
+
+/** Lê "5,2km e 30 min" como [{5.2, km}, {30, min}], mais uma nota opcional no fim. */
+function lerPedacos(texto: string): { pedacos: Pedaco[]; nota: string | null } {
   const re = /(\d+(?:[.,]\d+)?)\s*([a-zà-ú]+)?/gi;
   const saida: Pedaco[] = [];
   let m: RegExpExecArray | null;
+  let fim = 0;
   while ((m = re.exec(texto)) !== null) {
     const valor = Number(m[1].replace(",", "."));
     const bruto = (m[2] ?? "").toLowerCase();
+    const restoDepois = texto.slice(re.lastIndex).trim();
+    const ehUnidade = bruto ? (pareceUnidade(bruto) || restoDepois.length === 0) : false;
+    if (bruto && !ehUnidade) {
+      // "20 Nome do Livro": "Nome" nao e unidade, vira nota junto com o resto.
+      saida.push({ valor, unidade: null });
+      fim = m.index + m[1].length;
+      const nota = texto.slice(fim).trim();
+      return { pedacos: saida, nota: nota.length > 0 ? nota.slice(0, 500) : null };
+    }
     saida.push({ valor, unidade: bruto ? normalizarUnidade(bruto) : null });
+    fim = re.lastIndex;
   }
-  return saida;
+  const resto = texto.slice(fim).trim();
+  const nota = resto.length > 0 ? resto.slice(0, 500) : null;
+  return { pedacos: saida, nota };
 }
 
 function erroDeValor(valor: number, unidade: string): string | null {
@@ -339,7 +361,7 @@ async function interpretar(
   texto: string,
   origem: { messageId: number }
 ): Promise<void> {
-  const pedacos = lerPedacos(texto);
+  const { pedacos, nota } = lerPedacos(texto);
   if (!pedacos.length) {
     await tg.enviar(env, chatId, "Não achei número nenhum. Ex: 5 30, 5km, 30min.");
     return;
@@ -445,6 +467,7 @@ async function interpretar(
 
   await gravar(env, chatId, item, alvos, {
     chaveBase: `tg:msg:${origem.messageId}`,
+    nota,
   });
 }
 
@@ -498,7 +521,7 @@ async function gravar(
   chatId: string,
   item: habitos.ItemMenu,
   alvos: Alvo[],
-  ctx: { chaveBase: string; editar?: Callback }
+  ctx: { chaveBase: string; editar?: Callback; nota?: string | null }
 ): Promise<void> {
   const sessao = alvos.length > 1 ? novoId("ses") : null;
   const eventos: db.NovoEvento[] = alvos.map((a) => ({
@@ -508,6 +531,7 @@ async function gravar(
     // Em sessao de par a chave precisa ser distinta por unidade.
     chave: alvos.length > 1 ? `${ctx.chaveBase}:${a.unidade}` : ctx.chaveBase,
     sessaoId: sessao,
+    nota: ctx.nota ?? null,
   }));
 
   const criados = await db.inserirSessao(env, eventos);
@@ -531,7 +555,7 @@ async function gravar(
   await db.limparPendente(env, chatId);
 
   const data = partesLocais(agoraSeg(), env.TIMEZONE).data;
-  const texto = await textoRegistro(env, item, alvos, data);
+  const texto = await textoRegistro(env, item, alvos, data, ctx.nota ?? null);
   const teclado = item.id === "water" ? tecladoDose() : undefined;
 
   if (ctx.editar?.message) {
@@ -545,22 +569,24 @@ async function textoRegistro(
   env: Env,
   item: habitos.ItemMenu,
   alvos: Alvo[],
-  data: string
+  data: string,
+  nota?: string | null
 ): Promise<string> {
   const partes = alvos
     .slice()
     .sort((a, b) => (a.unidade === "km" ? -1 : 0) - (b.unidade === "km" ? -1 : 0))
     .map((a) => `${formatar(a.valor)} ${a.unidade}`);
+  const sufixo = nota ? ` — ${nota}` : "";
 
   if (item.id === "water") {
     const p = partesLocais(agoraSeg(), env.TIMEZONE);
     const total = await db.totalHoje(env, "water", p.data);
     const alvo = Number(env.WATER_TARGET);
     const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
-    return `💧 +${alvos[0].valor} ml · hoje ${total} / ${alvo} ml (${pct}%)`;
+    return `💧 +${alvos[0].valor} ml · hoje ${total} / ${alvo} ml (${pct}%)${sufixo}`;
   }
 
-  const cabeca = `✅ ${item.emoji ?? "•"} ${item.label}: ${partes.join(" + ")}`;
+  const cabeca = `✅ ${item.emoji ?? "•"} ${item.label}: ${partes.join(" + ")}${sufixo}`;
   const linha = (await habitos.progresso(env, data)).find((l) => l.item.id === item.id);
   if (!linha) return cabeca;
 

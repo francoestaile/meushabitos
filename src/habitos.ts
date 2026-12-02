@@ -164,6 +164,20 @@ export function normalizarChave(chave: string): string {
   return chave.trim().replace(/^\//, "").toLowerCase();
 }
 
+/** "Alongamento de pernas" -> "alongamento_de_pernas". */
+export function sugerirAlias(nome: string): string {
+  const base = nome
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .replace(/^[^a-z]+/, "");
+  const curto = (base || "habito").slice(0, 20);
+  return curto.length < 2 ? `${curto}1`.slice(0, 20) : curto;
+}
+
 type LinhaHabito = {
   id: string;
   label: string;
@@ -371,12 +385,13 @@ export async function todos(env: Env): Promise<
       parent_id: string | null;
       emoji: string | null;
       unit: string;
+      default_value: number | null;
       meta: Meta | null;
     }
   >
 > {
   const r = await env.DB.prepare(
-    `select id, label, alias, active, parent_id, emoji, unit,
+    `select id, label, alias, active, parent_id, emoji, unit, default_value,
             target_value, target_period, target_mode
        from habit order by sort_order`
   ).all<{
@@ -387,6 +402,7 @@ export async function todos(env: Env): Promise<
     parent_id: string | null;
     emoji: string | null;
     unit: string;
+    default_value: number | null;
     target_value: number | null;
     target_period: string | null;
     target_mode: string | null;
@@ -400,6 +416,7 @@ export async function todos(env: Env): Promise<
     parent_id: h.parent_id,
     emoji: h.emoji,
     unit: h.unit,
+    default_value: h.default_value,
     meta: metaDe(h),
   }));
 }

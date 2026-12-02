@@ -53,14 +53,7 @@ function semAcento(t: string): string {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
-function sugerirAlias(nome: string): string {
-  const base = semAcento(nome)
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .replace(/^[^a-z]+/, "");
-  const curto = (base || "habito").slice(0, 20);
-  return curto.length < 2 ? `${curto}1`.slice(0, 20) : curto;
-}
+const sugerirAlias = habitos.sugerirAlias;
 
 function parseMeta(texto: string): habitos.Meta | null {
   const t = semAcento(texto);
@@ -261,7 +254,7 @@ async function pedirUnidade(env: Env, chatId: string, dados: Dados): Promise<voi
     [
       "➕ Novo hábito (2/4)",
       `Nome: ${dados.nome}`,
-      "Qual a unidade? Ex: min, km, páginas, vezes",
+      "Qual a unidade? Ex: min, km, páginas, vezes, repetições, séries",
     ].join("\n"),
     BOTOES_CANCELAR
   );

@@ -13,7 +13,13 @@ const estado = {
   aguaMeta: null,
   ocupado: false,
   semanaCarregada: false,
+  progressoCarregada: false,
   hoje: null,
+  habitos: [],
+  lembretes: [],
+  stats: null,
+  statsHabito: null,
+  diaDetalhe: null,
 };
 
 const numero = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
@@ -146,6 +152,8 @@ for (const botao of abas) {
       $(`#aba-${b.dataset.aba}`).hidden = !ativa;
     }
     if (botao.dataset.aba === "semana") await carregarSemana();
+    if (botao.dataset.aba === "progresso") await carregarProgresso();
+    if (botao.dataset.aba === "ajustes") renderAjustes();
   });
 }
 
@@ -162,8 +170,10 @@ async function carregarTudo() {
     estado.reportSlot = config.report_slot || "22:00";
     estado.aguaMeta = config.water_target ?? null;
 
-    await Promise.all([carregarHoje(), carregarLembretes()]);
+    await Promise.all([carregarHoje(), carregarLembretes(), carregarHabitos()]);
+    renderAjustes();
     estado.semanaCarregada = false;
+    estado.progressoCarregada = false;
   } catch (e) {
     aviso(e.message, "erro");
   }
@@ -186,7 +196,46 @@ async function carregarSemana() {
 
 async function carregarLembretes() {
   const dados = await api("/api/lembretes");
-  renderLembretes(dados.lembretes ?? []);
+  estado.lembretes = dados.lembretes ?? [];
+}
+
+async function carregarHabitos() {
+  const dados = await api("/api/habitos");
+  estado.habitos = dados.habitos ?? [];
+}
+
+async function carregarProgresso(forcar = false) {
+  if (estado.progressoCarregada && !forcar) return;
+  const dados = await api("/api/stats?days=365");
+  estado.stats = dados;
+
+  const ativos = dados.habitos ?? [];
+  const atual =
+    estado.statsHabito && ativos.some((h) => h.id === estado.statsHabito)
+      ? estado.statsHabito
+      : ativos[0]?.id ?? null;
+  estado.statsHabito = atual;
+
+  const seletor = $("#seletor-habito");
+  seletor.innerHTML = ativos
+    .map(
+      (h) =>
+        `<option value="${esc(h.id)}"${h.id === atual ? " selected" : ""}>${esc(
+          `${h.emoji ? h.emoji + " " : ""}${h.label}`
+        )}</option>`
+    )
+    .join("");
+  seletor.disabled = !ativos.length;
+
+  renderProgresso();
+  estado.progressoCarregada = true;
+}
+
+async function recarregarAjustes() {
+  await Promise.all([carregarHabitos(), carregarLembretes(), carregarHoje()]);
+  renderAjustes();
+  estado.semanaCarregada = false;
+  estado.progressoCarregada = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +308,7 @@ function cartao(linha) {
 
   const linhaPlacar = placarTxt ?? (detalhe || "sem meta");
 
-  return `<article class="cartao-habito${linha.bateu ? " bateu" : ""}">
+  return `<article class="cartao-habito${linha.bateu ? " bateu" : ""}" data-habit-card="${esc(item.id)}">
     <header>
       <span class="emoji" aria-hidden="true">${esc(emoji)}</span>
       <div class="rotulo">
@@ -275,6 +324,10 @@ function cartao(linha) {
         : ""
     }
     <div class="acoes">${acoes}</div>
+    <div class="nota-bloco">
+      <button type="button" class="nota-toggle" data-nota-toggle="${esc(item.id)}" aria-expanded="false">▸ nota</button>
+      <input class="nota-input" data-nota="${esc(item.id)}" type="text" maxlength="500" placeholder="Título / nota (opcional)" hidden />
+    </div>
   </article>`;
 }
 
@@ -299,6 +352,20 @@ function gruposDe(eventos) {
   return [...mapa.values()].sort((a, b) => b.quando - a.quando);
 }
 
+function descricaoGrupo(grupo) {
+  const porRotulo = new Map();
+  for (const e of grupo.itens) {
+    const r = rotulo(e.label);
+    if (!porRotulo.has(r)) porRotulo.set(r, []);
+    porRotulo.get(r).push(`${fmt(e.value)} ${e.unit}`);
+  }
+  const base = [...porRotulo]
+    .map(([r, valores]) => `${r}: ${valores.join(" + ")}`)
+    .join(" · ");
+  const nota = (grupo.itens.find((e) => e.note)?.note || "").trim();
+  return nota ? `${base} — ${nota}` : base;
+}
+
 function renderEventos(eventos) {
   const grupos = gruposDe(eventos);
   if (!grupos.length) {
@@ -308,16 +375,7 @@ function renderEventos(eventos) {
 
   $("#eventos").innerHTML = grupos
     .map((g) => {
-      const porRotulo = new Map();
-      for (const e of g.itens) {
-        const r = rotulo(e.label);
-        if (!porRotulo.has(r)) porRotulo.set(r, []);
-        porRotulo.get(r).push(`${fmt(e.value)} ${e.unit}`);
-      }
-      const descricao = [...porRotulo]
-        .map(([r, valores]) => `${r}: ${valores.join(" + ")}`)
-        .join(" · ");
-
+      const descricao = descricaoGrupo(g);
       const alvo = g.session_id ? `s:${g.session_id}` : `e:${g.itens[0].id}`;
       return `<li class="evento">
         <span class="hora">${hora(g.quando)}</span>
@@ -348,50 +406,263 @@ function renderSemana(dados) {
   `;
 }
 
-function renderLembretes(lembretes) {
-  if (!lembretes.length) {
-    $("#lembretes").innerHTML = `<li class="vazio suave">Nenhum lembrete ativo.</li>`;
+// ---------------------------------------------------------------------------
+// Render: progresso (stats + heatmap)
+// ---------------------------------------------------------------------------
+
+function fmtDataCurta(iso) {
+  const [, mes, dia] = String(iso).split("-");
+  return `${dia}/${mes}`;
+}
+
+function habitoStats() {
+  return (estado.stats?.habitos ?? []).find((h) => h.id === estado.statsHabito) ?? null;
+}
+
+function valorDoDia(hab, dia) {
+  return Number(dia.valores?.[hab.id] ?? 0);
+}
+
+function sessoesDoDia(hab, dia) {
+  return Number(dia.sessoes?.[hab.id] ?? 0);
+}
+
+function nivelDia(hab, dia) {
+  const valor = valorDoDia(hab, dia);
+  const sessoes = sessoesDoDia(hab, dia);
+  const meta = hab.meta;
+  let pct = 0;
+
+  if (!meta) {
+    pct = valor > 0 || sessoes > 0 ? 100 : 0;
+  } else if (meta.modo === "sessions") {
+    const alvoDia = Math.max(1, Number(meta.valor) / 7);
+    pct = (sessoes / alvoDia) * 100;
+  } else if (meta.periodo === "week") {
+    pct = (valor / Math.max(1, Number(meta.valor) / 7)) * 100;
+  } else {
+    pct = (valor / Math.max(1, Number(meta.valor))) * 100;
+  }
+
+  if (pct <= 0) return 0;
+  if (pct < 50) return 1;
+  if (pct < 100) return 2;
+  if (pct < 150) return 3;
+  return 4;
+}
+
+function tituloDia(hab, dia) {
+  const valor = valorDoDia(hab, dia);
+  const sessoes = sessoesDoDia(hab, dia);
+  const partes = [fmtDataCurta(dia.data)];
+  if (valor > 0) partes.push(`${fmt(valor)} ${hab.unit}`);
+  if (sessoes > 0) partes.push(`${sessoes} ${sessoes === 1 ? "sessão" : "sessões"}`);
+  if (valor <= 0 && sessoes <= 0) partes.push("sem registro");
+  return partes.join(" · ");
+}
+
+function renderStatsHabito(hab) {
+  const dias = estado.stats?.dias?.length ?? 0;
+  const tiles = [];
+
+  if (hab.meta?.modo === "sessions") {
+    tiles.push([`${fmt(hab.sessoes_semana)} / ${fmt(hab.meta.valor)}`, "sessões esta semana"]);
+    tiles.push([fmt(hab.sessoes), "sessões no período"]);
+    tiles.push([fmt(hab.sequencia), "semanas na meta"]);
+    tiles.push([`${hab.semanas_na_meta} / 4`, "das últimas 4 semanas"]);
+  } else if (hab.meta?.periodo === "week") {
+    tiles.push([`${fmt(hab.total)} ${hab.unit}`, "total no período"]);
+    tiles.push([`${fmt(hab.meta.valor)} ${hab.unit}`, "meta por semana"]);
+    tiles.push([fmt(hab.sequencia), "semanas na meta"]);
+    tiles.push([`${hab.semanas_na_meta} / 4`, "das últimas 4 semanas"]);
+  } else if (hab.meta) {
+    tiles.push([`${fmt(hab.total)} ${hab.unit}`, "total no período"]);
+    tiles.push([`${fmt(hab.meta.valor)} ${hab.unit}`, "meta por dia"]);
+    tiles.push([`${hab.dias_na_meta} / ${dias}`, "dias na meta"]);
+    tiles.push([fmt(hab.sequencia), `sequência (recorde ${fmt(hab.recorde)})`]);
+  } else {
+    tiles.push([`${fmt(hab.total)} ${hab.unit}`, "total no período"]);
+    tiles.push([`${hab.dias_na_meta} / ${dias}`, "dias com registro"]);
+    tiles.push([fmt(hab.sequencia), `sequência (recorde ${fmt(hab.recorde)})`]);
+  }
+
+  $("#stats-habito").innerHTML = tiles
+    .map(
+      ([valor, rotulo]) =>
+        `<div class="stat"><span class="stat-valor">${esc(valor)}</span><span class="stat-rotulo">${esc(
+          rotulo
+        )}</span></div>`
+    )
+    .join("");
+}
+
+function renderHeatmap(hab) {
+  const dias = estado.stats?.dias ?? [];
+  if (!dias.length) {
+    $("#heatmap").innerHTML = "";
+    return;
+  }
+
+  const primeiro = dias[0].data;
+  const dow = (new Date(`${primeiro}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const celulas = [];
+  for (let i = 0; i < dow; i++) {
+    celulas.push(`<span class="dia dia-vazio" aria-hidden="true"></span>`);
+  }
+  for (const dia of dias) {
+    const nivel = nivelDia(hab, dia);
+    const titulo = tituloDia(hab, dia);
+    celulas.push(
+      `<button type="button" class="dia nivel-${nivel}" data-data="${esc(dia.data)}" title="${esc(
+        titulo
+      )}" aria-label="${esc(titulo)}"></button>`
+    );
+  }
+
+  $("#heatmap").innerHTML = `
+    <div class="heatmap-topo">
+      <span class="suave">${fmtDataCurta(primeiro)} a ${fmtDataCurta(dias[dias.length - 1].data)}</span>
+      <span class="legenda suave">menos
+        <i class="dia nivel-0"></i><i class="dia nivel-1"></i><i class="dia nivel-2"></i><i class="dia nivel-3"></i><i class="dia nivel-4"></i>
+      mais</span>
+    </div>
+    <div class="heatmap-grade">${celulas.join("")}</div>`;
+}
+
+function renderDiaDetalhe() {
+  const alvo = $("#dia-detalhe");
+  const dia = estado.diaDetalhe;
+  if (!dia) {
+    alvo.innerHTML = "";
+    return;
+  }
+
+  const eventos = dia.eventos ?? [];
+  const lista = eventos.length
+    ? `<ul class="eventos">${gruposDe(eventos)
+        .map(
+          (g) => `<li class="evento">
+            <span class="hora">${hora(g.quando)}</span>
+            <span class="descricao">${esc(descricaoGrupo(g))}</span>
+          </li>`
+        )
+        .join("")}</ul>`
+    : `<p class="suave">Nada registrado nesse dia.</p>`;
+
+  alvo.innerHTML = `<h2 class="titulo-secao">${esc(dataLonga(dia.data))}</h2>${lista}`;
+}
+
+function renderProgresso() {
+  const hab = habitoStats();
+  if (!hab) {
+    $("#stats-habito").innerHTML = `<p class="suave">Nenhum hábito ativo.</p>`;
+    $("#heatmap").innerHTML = "";
+    renderDiaDetalhe();
+    return;
+  }
+  renderStatsHabito(hab);
+  renderHeatmap(hab);
+  renderDiaDetalhe();
+}
+
+// ---------------------------------------------------------------------------
+// Render: ajustes (habitos e lembretes)
+// ---------------------------------------------------------------------------
+
+function metaTexto(h) {
+  if (!h.meta) return "sem meta";
+  if (h.meta.modo === "sessions") return `${fmt(h.meta.valor)} sessões/semana`;
+  return h.meta.periodo === "week"
+    ? `${fmt(h.meta.valor)} ${h.unit}/semana`
+    : `${fmt(h.meta.valor)} ${h.unit}/dia`;
+}
+
+function listaSlots(slots) {
+  if (slots.length <= 8) return slots.join(" · ");
+  return `${slots.slice(0, 4).join(" · ")} … ${slots.slice(-2).join(" · ")}`;
+}
+
+function renderHabitos(pais) {
+  if (!pais.length) {
+    $("#habitos-lista").innerHTML = `<li class="vazio suave">Nenhum hábito.</li>`;
+    return;
+  }
+
+  $("#habitos-lista").innerHTML = pais
+    .map(
+      (h) => `<li class="gestao-item${h.active ? "" : " off"}">
+        <div class="gestao-texto">
+          <strong>${esc(h.emoji || "•")} ${esc(h.label)}</strong>
+          <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(
+        h.unit
+      )} · ${esc(metaTexto(h))}</span>
+        </div>
+        <button class="botao-fantasma" type="button"
+                data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
+          ${h.active ? "desativar" : "ativar"}
+        </button>
+      </li>`
+    )
+    .join("");
+}
+
+function renderLembretesGestao(pais) {
+  if (!pais.length) {
+    $("#lembretes").innerHTML = `<li class="vazio suave">Nenhum hábito.</li>`;
     return;
   }
 
   const porHabito = new Map();
-  for (const l of lembretes) {
-    let grupo = porHabito.get(l.habit_id);
-    if (!grupo) {
-      grupo = { label: rotulo(l.label), slots: [], cooldown: l.cooldown_minutes, itens: [] };
-      porHabito.set(l.habit_id, grupo);
-    }
-    grupo.slots.push(l.slot);
-    grupo.itens.push(l);
+  for (const l of estado.lembretes ?? []) {
+    const lista = porHabito.get(l.habit_id) ?? [];
+    lista.push(l);
+    porHabito.set(l.habit_id, lista);
   }
 
-  const cartoes = [...porHabito.values()].map((g) => {
-    const slots = [...new Set(g.slots)].sort();
-    const intervalos = [];
-    for (let i = 1; i < slots.length; i++) {
-      const [h1, m1] = slots[i - 1].split(":").map(Number);
-      const [h2, m2] = slots[i].split(":").map(Number);
-      intervalos.push(h2 * 60 + m2 - (h1 * 60 + m1));
-    }
-    const mesmoPasso =
-      intervalos.length > 0 && intervalos.every((v) => v === intervalos[0]);
-    const cadencia = mesmoPasso ? `a cada ${intervalos[0]} min` : "horários variados";
+  $("#lembretes").innerHTML = pais
+    .map((h) => {
+      const rows = porHabito.get(h.id) ?? [];
+      const ativos = rows
+        .filter((r) => r.active)
+        .map((r) => r.slot)
+        .sort();
+      const resumo = !rows.length
+        ? "sem lembrete"
+        : !ativos.length
+        ? `desligado (${rows.length} horário${rows.length === 1 ? "" : "s"})`
+        : `${ativos.length} horário${ativos.length === 1 ? "" : "s"} · ${listaSlots(ativos)}`;
 
-    const passos = g.itens
-      .filter((l) => l.follow_up_minutes)
-      .map((l) => `passo 2 em ${l.follow_up_minutes} min`);
+      const botaoAtivo = rows.length
+        ? `<button class="botao-fantasma" type="button"
+             data-lembrete-ativo="${esc(h.id)}" data-ativo="${ativos.length ? "1" : "0"}">
+             ${ativos.length ? "desligar" : "ligar"}
+           </button>`
+        : "";
 
-    return `<li class="lembrete">
-      <div class="lembrete-topo">
-        <strong>${esc(g.label)}</strong>
-        <span class="suave">${slots.length} ${slots.length === 1 ? "horário" : "horários"} · ${cadencia}</span>
-      </div>
-      <p class="slots">${slots.map(esc).join(" · ")}</p>
-      ${passos.length ? `<p class="suave detalhe">${esc([...new Set(passos)].join(" · "))}</p>` : ""}
-    </li>`;
-  });
+      const avisoHabito = h.active
+        ? ""
+        : `<span class="suave"> · hábito desativado</span>`;
 
-  $("#lembretes").innerHTML = cartoes.join("");
+      return `<li class="gestao-item">
+        <div class="gestao-texto">
+          <strong>${esc(h.emoji || "•")} ${esc(h.label)}${avisoHabito}</strong>
+          <span class="suave">${esc(resumo)}</span>
+        </div>
+        ${botaoAtivo}
+        <form class="linha-form" data-lembrete-form="${esc(h.id)}">
+          <input name="spec" placeholder="07:00-21:00/60 ou 11:30"
+                 aria-label="Novo horário de ${esc(h.label)}" />
+          <button class="botao-fantasma" type="submit">salvar</button>
+        </form>
+      </li>`;
+    })
+    .join("");
+}
+
+function renderAjustes() {
+  const pais = (estado.habitos ?? []).filter((h) => !h.parent_id);
+  renderHabitos(pais);
+  renderLembretesGestao(pais);
 }
 
 // ---------------------------------------------------------------------------
@@ -423,58 +694,79 @@ async function comTrava(acao) {
   }
 }
 
-async function registrar(habitId, valor) {
-  return api("/api/events", {
-    method: "POST",
-    body: JSON.stringify({
-      habit_id: habitId,
-      value: valor,
-      idempotency_key: `pwa:${crypto.randomUUID()}`,
-    }),
-  });
+async function registrar(habitId, valor, nota) {
+  const corpo = {
+    habit_id: habitId,
+    value: valor,
+    idempotency_key: `pwa:${crypto.randomUUID()}`,
+  };
+  if (nota) corpo.note = nota;
+  return api("/api/events", { method: "POST", body: JSON.stringify(corpo) });
 }
 
-async function registrarSessao(item) {
+async function registrarSessao(item, nota) {
   const sessao = `ses_${crypto.randomUUID()}`;
   // O pai carrega a primeira unidade (min) e os filhos o resto (km).
   for (const alvo of [item, ...item.filhos]) {
-    await api("/api/events", {
-      method: "POST",
-      body: JSON.stringify({
-        habit_id: alvo.id,
-        value: Number(alvo.default_value) > 0 ? Number(alvo.default_value) : 1,
-        session_id: sessao,
-        idempotency_key: `pwa:${crypto.randomUUID()}`,
-      }),
-    });
+    const corpo = {
+      habit_id: alvo.id,
+      value: Number(alvo.default_value) > 0 ? Number(alvo.default_value) : 1,
+      session_id: sessao,
+      idempotency_key: `pwa:${crypto.randomUUID()}`,
+    };
+    if (nota) corpo.note = nota;
+    await api("/api/events", { method: "POST", body: JSON.stringify(corpo) });
   }
 }
 
+function notaDoCartao(habitId) {
+  const campo = $(`#cartoes [data-nota="${CSS.escape(habitId)}"]`);
+  const valor = campo ? String(campo.value || "").trim() : "";
+  return valor || null;
+}
+
 $("#cartoes").addEventListener("click", (ev) => {
+  const toggle = ev.target.closest("[data-nota-toggle]");
+  if (toggle) {
+    const id = toggle.dataset.notaToggle;
+    const campo = $(`#cartoes [data-nota="${CSS.escape(id)}"]`);
+    if (!campo) return;
+    const aberto = campo.hidden;
+    campo.hidden = !aberto;
+    toggle.setAttribute("aria-expanded", String(aberto));
+    toggle.textContent = aberto ? "▾ nota" : "▸ nota";
+    if (aberto) campo.focus();
+    return;
+  }
+
   const botao = ev.target.closest("[data-add], [data-sessao]");
   if (!botao) return;
 
   if (botao.dataset.add) {
     const id = botao.dataset.add;
     const valor = Number(botao.dataset.valor);
+    const nota = notaDoCartao(id);
     comTrava(async () => {
-      await registrar(id, valor);
+      await registrar(id, valor, nota);
       aviso("Registrado.");
       await carregarHoje();
       estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
     });
     return;
   }
 
   if (botao.dataset.sessao) {
     const id = botao.dataset.sessao;
+    const nota = notaDoCartao(id);
     comTrava(async () => {
       const linha = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
       if (!linha) throw new Error("hábito não encontrado");
-      await registrarSessao(linha.item);
+      await registrarSessao(linha.item, nota);
       aviso("Sessão registrada.");
       await carregarHoje();
       estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
     });
   }
 });
@@ -490,12 +782,14 @@ $("#cartoes").addEventListener("submit", (ev) => {
     aviso("Digite um número maior que zero.", "erro");
     return;
   }
+  const nota = notaDoCartao(id);
   comTrava(async () => {
-    await registrar(id, valor);
+    await registrar(id, valor, nota);
     campo.value = "";
     aviso("Registrado.");
     await carregarHoje();
     estado.semanaCarregada = false;
+    estado.progressoCarregada = false;
   });
 });
 
@@ -518,6 +812,110 @@ $("#eventos").addEventListener("click", (ev) => {
     aviso("Apagado.");
     await carregarHoje();
     estado.semanaCarregada = false;
+    estado.progressoCarregada = false;
+  });
+});
+
+$("#seletor-habito").addEventListener("change", (ev) => {
+  estado.statsHabito = ev.target.value;
+  estado.diaDetalhe = null;
+  renderProgresso();
+});
+
+$("#exportar").addEventListener("click", () => {
+  window.location.href = "/api/export.csv?days=365";
+});
+
+$("#heatmap").addEventListener("click", (ev) => {
+  const dia = ev.target.closest("[data-data]");
+  if (!dia) return;
+  const data = dia.dataset.data;
+  comTrava(async () => {
+    const dados = await api(`/api/hoje?date=${encodeURIComponent(data)}`);
+    estado.diaDetalhe = dados;
+    renderDiaDetalhe();
+    $("#dia-detalhe").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+});
+
+$("#habitos-lista").addEventListener("click", (ev) => {
+  const botao = ev.target.closest("[data-habito-toggle]");
+  if (!botao) return;
+  const id = botao.dataset.habitoToggle;
+  const ativo = botao.dataset.ativo !== "1";
+  comTrava(async () => {
+    await api(`/api/habitos/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ active: ativo }),
+    });
+    aviso(ativo ? "Hábito ativado." : "Hábito desativado.");
+    await recarregarAjustes();
+  });
+});
+
+$("#form-habito").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  const dados = new FormData(form);
+  const label = String(dados.get("label") || "").trim();
+  const unit = String(dados.get("unit") || "").trim();
+  const metaRaw = String(dados.get("meta") || "").replace(",", ".").trim();
+  const emoji = String(dados.get("emoji") || "").trim();
+  if (!label || !unit) return;
+
+  const corpo = { label, unit };
+  if (emoji) corpo.emoji = emoji;
+  if (metaRaw) {
+    const valor = Number(metaRaw);
+    if (!Number.isFinite(valor) || valor <= 0) {
+      aviso("A meta precisa ser maior que zero.", "erro");
+      return;
+    }
+    corpo.target_value = valor;
+    corpo.target_period = "day";
+    corpo.target_mode = "sum";
+  }
+
+  comTrava(async () => {
+    await api("/api/habitos", { method: "POST", body: JSON.stringify(corpo) });
+    form.reset();
+    aviso("Hábito criado.");
+    await recarregarAjustes();
+  });
+});
+
+$("#lembretes").addEventListener("click", (ev) => {
+  const botao = ev.target.closest("[data-lembrete-ativo]");
+  if (!botao) return;
+  const id = botao.dataset.lembreteAtivo;
+  const ativo = botao.dataset.ativo !== "1";
+  comTrava(async () => {
+    await api(`/api/lembretes/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ ativo }),
+    });
+    aviso(ativo ? "Lembretes ligados." : "Lembretes desligados.");
+    await recarregarAjustes();
+  });
+});
+
+$("#lembretes").addEventListener("submit", (ev) => {
+  const form = ev.target.closest("[data-lembrete-form]");
+  if (!form) return;
+  ev.preventDefault();
+  const id = form.dataset.lembreteForm;
+  const spec = String(form.querySelector("input[name=spec]").value || "").trim();
+  if (!spec) return;
+
+  const corpo = /[-\/]/.test(spec) ? { faixa: spec } : { slot: spec };
+  comTrava(async () => {
+    await api(`/api/lembretes/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(corpo),
+    });
+    form.reset();
+    aviso("Horário atualizado.");
+    await recarregarAjustes();
   });
 });
 

@@ -130,6 +130,26 @@ da conversa.
   `reminder 13`, `habit 7`, `checkin_message 10`, `pending_input 0` (iguais).
 - Deploy `c47eadbc`; sem migração.
 
+## Atualização 02/12/2026 — /stats, heatmap, CSV, gestão no PWA e nota
+
+- `/stats` e `/stats 30` no Telegram; `/api/stats?days=365` retorna série diária
+  + totais por hábito (dias/semanas na meta, sequência, recorde). Sem tabela nova.
+- Aba **Progresso** no PWA: seletor de hábito, cartões de resumo, heatmap de 365
+  dias, detalhe ao tocar no dia. Botão **Exportar CSV** baixa
+  `/api/export.csv?days=365` (BOM UTF-8).
+- Aba **Ajustes** no PWA: criar/desativar hábito e editar lembretes (faixa ou
+  horário único, ligar/desligar), usando as mesmas regras de `habitos.ts` e
+  `lembretes.ts`.
+- Nota/título opcional no registro: setinha “▸ nota” no cartão do PWA; Telegram
+  aceita `/ler 20 Nome do Livro` (texto no fim vira nota). CSV ganhou coluna
+  `nota`. `event.note` já existia no schema 0001 — **sem migração**.
+- Unidades sugeridas no PWA/bot: `min, km, páginas, ml, vezes, repetições, séries`.
+- Suítes novas/atualizadas: `teste_stats_local.py`, `teste_pwa_local.py` (nota,
+  hábitos, lembretes, stats, export). Todas as suítes verdes antes do deploy.
+- Contagens antes/depois do deploy: `event 53`, `checkin 13`, `reminder_log 6`,
+  `reminder 13`, `habit 7`, `checkin_message 11`, `pending_input 0` (iguais).
+- Deploy `b5738b67`; sem migração.
+
 ---
 
 ## 1. Estado agora
@@ -138,18 +158,18 @@ da conversa.
 |---|---|
 | Pasta | `C:\Users\Robert Francoestaile\Documents\habitos-cloud` |
 | URL | <https://habitos.francoestaile.workers.dev> |
-| Worker | código novo publicado (registro livre, `/hoje` v2, `/semana`, PWA) |
+| Worker | código novo publicado (stats/heatmap, CSV, gestão PWA, nota) |
 | Cron | **ligado**: `*/10 * * * *` UTC = lembretes 09:00–20:50 + resumo de domingo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
 | Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
-| Últimos commits | `98077cb` (resumo + PWA), `ea6d2a0` (/habito), `522267b` (/lembretes) |
-| Git | branch `main`, árvore limpa |
+| Deploy | `b5738b67-c4dd-4b72-9666-25e6063e851d` |
+| Git | branch `main`, alterações desta fase prontas para commit |
 
-Produção na hora da pausa:
+Produção depois do deploy:
 
 ```
-event = 49   checkin = 12   reminder = 13
-reminder_log = 5   checkin_message = 10   habit = 7   pending_input = 0
+event = 53   checkin = 13   reminder = 13
+reminder_log = 6   checkin_message = 11   habit = 7   pending_input = 0
 ```
 
 ### Ponto de restauração
@@ -182,6 +202,7 @@ do plano free guarda **7 dias** — este bookmark vale até ~08/12/2026. Há tam
 | `/hoje` | água com os 12 slots, pedal, corrida "X de 3 esta semana", meditação, leitura |
 | `/desfazer` | apaga o último registro; sessão de par (min+km) sai inteira |
 | `/semana` | resumo da semana ISO; `/semana 21:30` muda o horário do envio |
+| `/stats` | últimos 7 dias por hábito; `/stats 30` muda o período |
 | `/teste agua`, `/teste pedal` | criam um check-in agora e enviam pelo mesmo caminho da fila |
 | `/teste cron 09:00` | roda o agendador de verdade para o slot indicado |
 | `/ajuda` | lista resumida |
@@ -217,11 +238,13 @@ Regras de registro:
 
 - `/` abre a tela; sem cookie mostra o formulário de token. `POST /api/login`
   troca o token por cookie `habitos_sessao` (HttpOnly, SameSite=Lax, 30 dias).
-- **Hoje**: um cartão por hábito com meta, barra e botões. `+250/+500` na água
-  saem do `default_value` (250 → 250 e 500). Hábito de par mostra "Sessão
-  (40 min · 10 km)" e grava pai + filhos com o mesmo `session_id`.
+- **Hoje**: cartões com meta, barra e botões. Setinha “▸ nota” expande um campo
+  opcional (título/nota) enviado com o registro. Hábito de par mostra “Sessão”.
 - **Semana**: mesmo texto do `/semana`, com o horário do envio automático.
-- **Lembretes**: leitura dos horários ativos; ajuste continua no Telegram.
+- **Progresso**: stats por hábito, heatmap de 365 dias, detalhe por dia e botão
+  **Exportar CSV** (`/api/export.csv?days=365`, coluna `nota`).
+- **Ajustes**: criar/desativar hábito e editar lembretes (faixa ou horário único,
+  ligar/desligar), com as mesmas regras do bot.
 - Os registros do dia aparecem embaixo, com `×` para apagar (sessão de par sai
   inteira). `Sair` limpa o cookie.
 - Instalável: `manifest.webmanifest` + ícones 192/512 + `sw.js` (casca offline;
@@ -238,7 +261,8 @@ python tools/teste_resposta_local.py    # texto, +30, validade, precedência
 python tools/teste_lembretes_local.py   # /lembretes, faixa, horário único
 python tools/teste_habito_local.py      # /habito, assistente, off/on, meta
 python tools/teste_resumo_local.py      # /semana, dry-run, dedupe, falha do Telegram
-python tools/teste_pwa_local.py         # login/cookie, /api/hoje, eventos, sessão, assets
+python tools/teste_stats_local.py       # /api/stats, heatmap, /api/export.csv
+python tools/teste_pwa_local.py         # login/cookie, hoje, hábitos, lembretes, stats, nota, assets
 python tools/verificar.py               # schema + import, sem servidor
 npx tsc --noEmit
 ```
@@ -370,17 +394,18 @@ Catálogo de hábitos:
   (faixa, horário único, ligar/desligar). Cobertos por `teste_habito_local.py`
   e `teste_lembretes_local.py`.
 - Bloco B: `/semana`, resumo automático de domingo e `relatorio_semanal`.
-- Bloco C: login por cookie, `/api/hoje`, `/api/lembretes`, `/api/sessoes`,
-  tela Hoje/Semana/Lembretes, manifest e service worker.
+- Bloco C: login por cookie, tela Hoje/Semana/Progresso/Ajustes, manifest e
+  service worker.
+- `/stats`, heatmap de 365 dias, export CSV com `nota`, gestão de hábitos/
+  lembretes no PWA e campo opcional de nota no registro (Telegram + PWA).
 
 ### Próximos
 
-1. `/stats` + heatmap (dias na meta, sequência, totais por semana).
-2. Fila offline no PWA: guardar POST em IndexedDB e reenviar com a mesma
+1. Fila offline no PWA: guardar POST em IndexedDB e reenviar com a mesma
    `idempotency_key` (UUID do cliente).
-3. Ajuste de valores na tela (hoje só defaults); editar registro em vez de
+2. Ajuste de valores na tela (hoje só defaults); editar registro em vez de
    apagar e recriar.
-4. Exportar para CSV/Sheets sob demanda.
+3. Export semanal para CSV/Sheets sob demanda (resumo automático ou link).
 
 ---
 
@@ -492,25 +517,19 @@ git log --oneline
 
 ## 9. Próximo passo exato
 
-**`/stats` + heatmap** (primeiro item depois da tela).
+**Fila offline do PWA** (primeiro item depois de stats/gestão).
 
-- `/stats` no Telegram: últimos 7/30 dias por hábito, dias na meta, sequência
-  atual e melhor sequência. Reaproveitar `habitos.progresso` e uma consulta
-  agregada por `local_date`.
-- Heatmap no PWA: grade de 7 colunas (semana ISO), intensidade = % da meta
-  diária; clicar num dia mostra os eventos daquele dia (`GET /api/hoje?date=`).
-- Sem migração: tudo sai de `event`.
-- Critérios: `/stats` responde em < 1 s com o histórico atual; heatmap mostra
-  os últimos 90 dias; suíte nova cobre dia sem evento, dia na meta e sequência
-  quebrada.
-- Antes de publicar: suítes verdes + contagens antes/depois; depois commit +
-  este arquivo.
+- Guardar POSTs (`/api/events`, `/api/sessoes/...`) em IndexedDB quando offline.
+- Reenviar ao voltar com a mesma `idempotency_key` (UUID gerado no cliente).
+- UI: indicador “pendente de envio” e botão de tentar novamente.
+- Sem migração: o servidor já é idempotente por `idempotency_key`.
+- Critérios: registrar offline, fechar o PWA, reabrir online e ver o evento no
+  servidor sem duplicar; suíte cobre retry e idempotência.
 
 ### Ideias na fila
 
-- Fila offline do PWA (IndexedDB + `idempotency_key` do cliente).
-- Editar valor de um registro na tela.
-- Exportar CSV/Sheets sob demanda.
+- Editar valor/nota de um registro na tela.
+- Exportar CSV/Sheets sob demanda ou semanal automático.
 
 ---
 

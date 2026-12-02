@@ -12,6 +12,8 @@ import { iguaisSeguro } from "./seguranca";
 import { epochDoSlot, partesLocais, agoraSeg } from "./tempo";
 import * as db from "./dados";
 import * as habitos from "./habitos";
+import * as lembretes from "./lembretes";
+import * as estatisticas from "./estatisticas";
 import { executar } from "./scheduler";
 import * as resumo from "./resumo";
 import * as sessao from "./sessao";
@@ -42,8 +44,27 @@ export async function api(req: Request, env: Env): Promise<Response> {
     return verHoje(req, env);
   }
 
-  if (partes[1] === "lembretes" && req.method === "GET") {
-    return verLembretes(env);
+  if (partes[1] === "lembretes") {
+    if (req.method === "GET" && !partes[2]) return verLembretes(env);
+    if (req.method === "PUT" && partes[2]) {
+      return alterarLembretes(req, env, decodeURIComponent(partes[2]));
+    }
+  }
+
+  if (partes[1] === "habitos") {
+    if (req.method === "GET" && !partes[2]) return verHabitos(env);
+    if (req.method === "POST" && !partes[2]) return criarHabito(req, env);
+    if (req.method === "PATCH" && partes[2]) {
+      return alterarHabito(req, env, decodeURIComponent(partes[2]));
+    }
+  }
+
+  if (partes[1] === "stats" && req.method === "GET") {
+    return verStats(req, env);
+  }
+
+  if (partes[1] === "export.csv" && req.method === "GET") {
+    return exportarCsv(req, env);
   }
 
   if (partes[1] === "events") {
@@ -155,7 +176,7 @@ async function verHoje(req: Request, env: Env): Promise<Response> {
     habitos.progresso(env, data),
     env.DB.prepare(
       `select e.id, e.habit_id, h.label, h.unit, e.value,
-              e.occurred_at, e.session_id
+              e.occurred_at, e.session_id, e.note
          from event e
          join habit h on h.id = e.habit_id
         where e.local_date = ? and e.deleted_at is null
@@ -171,6 +192,7 @@ async function verHoje(req: Request, env: Env): Promise<Response> {
         value: number;
         occurred_at: number;
         session_id: string | null;
+        note: string | null;
       }>(),
   ]);
 
@@ -178,27 +200,231 @@ async function verHoje(req: Request, env: Env): Promise<Response> {
 }
 
 async function verLembretes(env: Env): Promise<Response> {
-  const r = await env.DB.prepare(
-    `select r.id, r.habit_id, h.label, r.slot, r.weekdays, r.kind,
-            r.follow_up_minutes, r.cooldown_minutes
-       from reminder r
-       join habit h on h.id = r.habit_id
-      where r.active = 1 and h.active = 1
-      order by r.slot, h.sort_order`
-  ).all<{
-    id: string;
-    habit_id: string;
-    label: string;
-    slot: string;
-    weekdays: string;
-    kind: string;
-    follow_up_minutes: number | null;
-    cooldown_minutes: number;
-  }>();
-
-  return json({ lembretes: r.results });
+  return json({ lembretes: await lembretes.listar(env) });
 }
 
+async function verHabitos(env: Env): Promise<Response> {
+  return json({ habitos: await habitos.todos(env) });
+}
+
+interface CorpoHabito {
+  label?: unknown;
+  unit?: unknown;
+  alias?: unknown;
+  emoji?: unknown;
+  target_value?: unknown;
+  target_period?: unknown;
+  target_mode?: unknown;
+}
+
+async function aliasExiste(env: Env, alias: string): Promise<boolean> {
+  const r = await env.DB.prepare("select 1 from habit where alias = ?")
+    .bind(alias)
+    .first();
+  return Boolean(r);
+}
+
+async function criarHabito(req: Request, env: Env): Promise<Response> {
+  let corpo: CorpoHabito;
+  try {
+    corpo = await req.json<CorpoHabito>();
+  } catch {
+    return json({ erro: "json invalido" }, 400);
+  }
+
+  const label = typeof corpo.label === "string" ? corpo.label.trim() : "";
+  const unit = typeof corpo.unit === "string" ? corpo.unit.trim() : "";
+  if (!label) return json({ erro: "label obrigatorio" }, 400);
+  if (!unit) return json({ erro: "unit obrigatorio" }, 400);
+
+  let alias =
+    typeof corpo.alias === "string" && corpo.alias.trim()
+      ? corpo.alias.trim()
+      : habitos.sugerirAlias(label);
+  if (await aliasExiste(env, alias)) {
+    const base = alias.slice(0, 17);
+    let n = 2;
+    while (await aliasExiste(env, `${base}${n}`)) n++;
+    alias = `${base}${n}`;
+  }
+
+  let alvo: number | null = null;
+  if (
+    corpo.target_value !== undefined &&
+    corpo.target_value !== null &&
+    corpo.target_value !== ""
+  ) {
+    const v = Number(corpo.target_value);
+    if (!Number.isFinite(v) || v <= 0) {
+      return json({ erro: "target_value precisa ser numero > 0" }, 400);
+    }
+    alvo = v;
+  }
+
+  const periodo =
+    typeof corpo.target_period === "string" ? corpo.target_period : "day";
+  const modo = typeof corpo.target_mode === "string" ? corpo.target_mode : "sum";
+  const emoji =
+    typeof corpo.emoji === "string" && corpo.emoji.trim()
+      ? corpo.emoji.trim().slice(0, 8)
+      : null;
+
+  try {
+    const item = await habitos.criar(env, {
+      label,
+      unit,
+      alias,
+      emoji,
+      targetValue: alvo,
+      targetPeriod: alvo === null ? null : periodo,
+      targetMode: alvo === null ? null : modo,
+    });
+    return json({ ok: true, habito: item }, 201);
+  } catch (e) {
+    if (!(e instanceof habitos.ErroHabito)) throw e;
+    return json({ erro: e.message }, 400);
+  }
+}
+
+interface CorpoHabitoPatch {
+  active?: unknown;
+  meta?: unknown;
+}
+
+async function alterarHabito(
+  req: Request,
+  env: Env,
+  id: string
+): Promise<Response> {
+  let corpo: CorpoHabitoPatch;
+  try {
+    corpo = await req.json<CorpoHabitoPatch>();
+  } catch {
+    return json({ erro: "json invalido" }, 400);
+  }
+
+  const antes = (await habitos.todos(env)).find((h) => h.id === id);
+  if (!antes) return json({ erro: "habito inexistente" }, 404);
+
+  const mexeuAtivo = typeof corpo.active === "boolean";
+  const mexeuMeta = Object.prototype.hasOwnProperty.call(corpo, "meta");
+  if (!mexeuAtivo && !mexeuMeta) {
+    return json({ erro: "envie active ou meta" }, 400);
+  }
+
+  try {
+    if (mexeuAtivo) {
+      await habitos.definirAtivo(env, id, corpo.active as boolean);
+    }
+    if (mexeuMeta) {
+      if (corpo.meta === null) {
+        await habitos.definirMeta(env, id, null);
+      } else if (typeof corpo.meta === "object") {
+        const m = corpo.meta as {
+          valor?: unknown;
+          periodo?: unknown;
+          modo?: unknown;
+        };
+        await habitos.definirMeta(env, id, {
+          valor: Number(m.valor),
+          periodo: m.periodo === "week" ? "week" : "day",
+          modo: m.modo === "sessions" ? "sessions" : "sum",
+        });
+      } else {
+        return json({ erro: "meta precisa ser objeto ou null" }, 400);
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof habitos.ErroHabito)) throw e;
+    return json({ erro: e.message }, 400);
+  }
+
+  const depois = (await habitos.todos(env)).find((h) => h.id === id);
+  return json({ ok: true, habito: depois ?? null });
+}
+
+interface CorpoLembrete {
+  ativo?: unknown;
+  faixa?: unknown;
+  slot?: unknown;
+}
+
+async function alterarLembretes(
+  req: Request,
+  env: Env,
+  habitId: string
+): Promise<Response> {
+  let corpo: CorpoLembrete;
+  try {
+    corpo = await req.json<CorpoLembrete>();
+  } catch {
+    return json({ erro: "json invalido" }, 400);
+  }
+
+  const temAtivo = typeof corpo.ativo === "boolean";
+  const temFaixa = typeof corpo.faixa === "string" && corpo.faixa.trim().length > 0;
+  const temSlot = typeof corpo.slot === "string" && corpo.slot.trim().length > 0;
+  if ([temAtivo, temFaixa, temSlot].filter(Boolean).length !== 1) {
+    return json({ erro: "envie apenas ativo, faixa ou slot" }, 400);
+  }
+
+  try {
+    if (temAtivo) {
+      const r = await lembretes.definirLigado(env, habitId, corpo.ativo as boolean);
+      return json({ ok: true, ...r });
+    }
+    if (temFaixa) {
+      const r = await lembretes.definirFaixa(env, habitId, corpo.faixa as string);
+      return json({ ok: true, ...r });
+    }
+    const r = await lembretes.definirHorario(env, habitId, corpo.slot as string);
+    return json({ ok: true, ...r });
+  } catch (e) {
+    if (!(e instanceof lembretes.ErroLembrete)) throw e;
+    return json({ erro: e.message }, 400);
+  }
+}
+
+function diasDaQuery(req: Request, padrao: number): number | null {
+  const raw = new URL(req.url).searchParams.get("days");
+  if (raw === null || raw === "") return padrao;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 3650) return null;
+  return n;
+}
+
+async function verStats(req: Request, env: Env): Promise<Response> {
+  const dias = diasDaQuery(req, 365);
+  if (dias === null) return json({ erro: "days precisa ser 1..3650" }, 400);
+
+  const data = new URL(req.url).searchParams.get("date") ?? undefined;
+  if (data !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+    return json({ erro: "date precisa ser YYYY-MM-DD" }, 400);
+  }
+
+  return json(await estatisticas.montar(env, dias, data));
+}
+
+async function exportarCsv(req: Request, env: Env): Promise<Response> {
+  const dias = diasDaQuery(req, 365);
+  if (dias === null) return json({ erro: "days precisa ser 1..3650" }, 400);
+
+  const data = new URL(req.url).searchParams.get("date") ?? undefined;
+  if (data !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+    return json({ erro: "date precisa ser YYYY-MM-DD" }, 400);
+  }
+
+  const csv = await estatisticas.csv(env, dias, data);
+  const hoje = data ?? partesLocais(agoraSeg(), env.TIMEZONE).data;
+  return new Response("\uFEFF" + csv, {
+    status: 200,
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="habitos-${hoje}.csv"`,
+      "cache-control": "no-store",
+    },
+  });
+}
 
 interface CorpoEvento {
   habit_id?: unknown;

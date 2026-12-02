@@ -9,7 +9,13 @@
  *   GET  /api/me          confere a sessao
  *   GET  /api/hoje        habitos, metas e eventos do dia
  *   GET  /api/semana      resumo da semana ISO
- *   GET  /api/lembretes   lembretes ativos (leitura)
+ *   GET  /api/stats       serie diaria + totais (heatmap e /stats)
+ *   GET  /api/export.csv  CSV do periodo (download)
+ *   GET  /api/lembretes   lembretes (inclusive desligados)
+ *   PUT  /api/lembretes/:habitId  faixa, horario unico ou ligar/desligar
+ *   GET  /api/habitos     todos os habitos, inclusive desativados
+ *   POST /api/habitos     cria habito
+ *   PATCH /api/habitos/:id ativa/desativa ou muda a meta
  *   GET  /api/config      fuso, meta de agua e horario do resumo
  *   POST /api/events      cria evento    (Bearer ou cookie)
  *   PATCH /api/events/:id apaga/restaura (Bearer ou cookie)

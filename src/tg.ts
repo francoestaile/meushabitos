@@ -21,6 +21,7 @@ import * as registro from "./registro";
 import * as lembretes from "./lembretes";
 import * as habitoCmd from "./habito_cmd";
 import * as resumo from "./resumo";
+import * as estatisticas from "./estatisticas";
 import * as resposta from "./resposta";
 
 interface Mensagem {
@@ -53,6 +54,7 @@ const AJUDA = [
   "/habito - lista, criar, ligar/desligar e meta",
   "/habito novo - cria um hábito (não cria lembrete)",
   "/semana - resumo da semana; /semana 21:30 muda o horário",
+  "/stats - últimos 7 dias; /stats 30 muda o período",
   "/teste agua - envia um lembrete de água agora",
   "/teste pedal - envia a pergunta do pedal agora",
   "/teste cron - roda o agendador agora (opcional: 14:00)",
@@ -243,6 +245,10 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
   }
   if (/^\/semana\b/.test(texto)) {
     await resumo.comando(env, chatId, texto);
+    return;
+  }
+  if (/^\/stats\b/.test(texto)) {
+    await estatisticas.comando(env, chatId, texto);
     return;
   }
   if (/^\/teste\b/.test(texto)) {

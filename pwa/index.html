@@ -43,7 +43,8 @@
       <nav class="abas" role="tablist" aria-label="Seções">
         <button type="button" role="tab" data-aba="hoje" aria-selected="true">Hoje</button>
         <button type="button" role="tab" data-aba="semana" aria-selected="false">Semana</button>
-        <button type="button" role="tab" data-aba="lembretes" aria-selected="false">Lembretes</button>
+        <button type="button" role="tab" data-aba="progresso" aria-selected="false">Progresso</button>
+        <button type="button" role="tab" data-aba="ajustes" aria-selected="false">Ajustes</button>
       </nav>
 
       <main>
@@ -57,11 +58,63 @@
           <div id="semana" class="texto-semana"></div>
         </section>
 
-        <section id="aba-lembretes" class="aba" hidden>
+        <section id="aba-progresso" class="aba" hidden>
+          <div class="progresso-topo">
+            <label class="campo compacto">
+              <span>Hábito</span>
+              <select id="seletor-habito"></select>
+            </label>
+            <button id="exportar" class="botao" type="button">Exportar CSV</button>
+          </div>
+          <div id="stats-habito" class="stats"></div>
+          <div id="heatmap" class="heatmap"></div>
           <p class="suave dica">
-            Horários mudam pelo Telegram, com <code>/lembrete</code>. Aqui é só leitura.
+            Cada quadradinho é um dia do último ano. Toque para ver os registros.
           </p>
-          <ul id="lembretes" class="lembretes"></ul>
+          <div id="dia-detalhe"></div>
+        </section>
+
+        <section id="aba-ajustes" class="aba" hidden>
+          <h2 class="titulo-secao">Hábitos</h2>
+          <ul id="habitos-lista" class="gestao"></ul>
+
+          <h2 class="titulo-secao">Novo hábito</h2>
+          <form id="form-habito" class="form-gestao">
+            <label class="campo compacto">
+              <span>Nome</span>
+              <input name="label" required maxlength="40" placeholder="Alongamento" />
+            </label>
+            <label class="campo compacto">
+              <span>Unidade</span>
+              <input name="unit" required maxlength="12" list="unidades" placeholder="min, km, repetições..." />
+              <datalist id="unidades">
+                <option value="min"></option>
+                <option value="km"></option>
+                <option value="páginas"></option>
+                <option value="ml"></option>
+                <option value="vezes"></option>
+                <option value="repetições"></option>
+                <option value="séries"></option>
+              </datalist>
+            </label>
+            <label class="campo compacto">
+              <span>Meta por dia (opcional)</span>
+              <input name="meta" type="number" min="0" step="any" inputmode="decimal" placeholder="30" />
+            </label>
+            <label class="campo compacto">
+              <span>Emoji (opcional)</span>
+              <input name="emoji" maxlength="8" placeholder="🧘" />
+            </label>
+            <button class="botao" type="submit">Criar hábito</button>
+            <p class="suave dica">O apelido dos comandos é gerado do nome.</p>
+          </form>
+
+          <h2 class="titulo-secao">Lembretes</h2>
+          <p class="suave dica">
+            Mesmas regras do bot: faixa <code>07:00-21:00/60</code> ou horário único
+            <code>11:30</code>. Um hábito com vários horários só aceita faixa.
+          </p>
+          <ul id="lembretes" class="gestao"></ul>
         </section>
       </main>
 
