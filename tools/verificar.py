@@ -22,6 +22,7 @@ MIGRACOES = [
     RAIZ / "migrations" / "0001_init.sql",
     RAIZ / "migrations" / "0002_agua_aditiva.sql",
     RAIZ / "migrations" / "0003_habitos_livres.sql",
+    RAIZ / "migrations" / "0004_resposta_texto.sql",
 ]
 IMPORT = RAIZ / "build" / "import.sql"
 
@@ -53,6 +54,14 @@ def main():
 
     db.executescript(MIGRACOES[2].read_text(encoding="utf-8"))
     db.executescript(IMPORT.read_text(encoding="utf-8"))
+
+    # 0004 roda depois do import: o backfill precisa enxergar os check-ins
+    # historicos com `tg_message_id`.
+    db.execute(
+        "insert into checkin (id, habit_id, local_date, step, due_at, sent_at, tg_message_id)"
+        " values ('chk_msg', 'water', '2026-12-01', 1, 0, 0, 999)")
+    db.execute("update settings set tg_chat_id = '123' where id = 1")
+    db.executescript(MIGRACOES[3].read_text(encoding="utf-8"))
 
     def q(sql):
         return db.execute(sql).fetchall()
@@ -94,6 +103,22 @@ def main():
     conferir("meditacao sem meta", q(
         "select target_value from habit where id = 'meditation_min'")[0][0], None)
     conferir("eventos intactos apos 0003", q("select count(*) from event")[0][0], 41)
+
+    print("\n-- resposta por texto (0004)")
+    conferir("janela padrao da agua", q(
+        "select reply_window_minutes from habit where id = 'water'")[0][0], 60)
+    conferir("tabela checkin_message", q(
+        "select count(*) from checkin_message")[0][0], 1)
+    conferir("backfill da mensagem", q(
+        "select checkin_id from checkin_message"
+        " where chat_id = '123' and message_id = 999")[0][0], "chk_msg")
+    conferir("snoozes padrao", q(
+        "select snoozes from checkin where id = 'chk_msg'")[0][0], 0)
+    colunas_checkin = {r[1] for r in q("pragma table_info(checkin)")}
+    conferir("coluna last_snooze_key", "last_snooze_key" in colunas_checkin, True)
+    db.execute("delete from checkin_message where checkin_id = 'chk_msg'")
+    db.execute("delete from checkin where id = 'chk_msg'")
+    db.execute("update settings set tg_chat_id = null where id = 1")
 
     print("\n-- entrada pendente generalizada")
     preservada = q(

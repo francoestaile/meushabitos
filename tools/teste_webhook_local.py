@@ -72,6 +72,16 @@ def sql(consulta, parametros=()):
         db.close()
 
 
+def escrever(consulta, parametros=()):
+    """Escrita de teste (o envio real do Telegram falha no ambiente local)."""
+    db = sqlite3.connect(arquivo_d1(), timeout=10)
+    try:
+        db.execute(consulta, parametros)
+        db.commit()
+    finally:
+        db.close()
+
+
 def conta(consulta, parametros=()) -> int:
     return int(sql(consulta, parametros)[0][0] or 0)
 
@@ -166,6 +176,10 @@ def main():
         sys.exit("nenhum check-in de agua criado")
     checkin_agua = linhas[0][0]
     print(f"  check-in: {checkin_agua}")
+    escrever(
+        "update checkin set sent_at = strftime('%s','now'), tg_message_id = 500 where id = ?",
+        (checkin_agua,),
+    )
 
     print("\n-- agua aditiva")
     status, _ = update(callback(f"cb250{RUN}", checkin_agua, "w250", 4))
@@ -215,6 +229,10 @@ def main():
         "select id from checkin where habit_id = 'bike_min' and step = 1 "
         "order by created_at desc limit 1"
     )[0][0]
+    escrever(
+        "update checkin set sent_at = strftime('%s','now'), tg_message_id = 600 where id = ?",
+        (checkin_pedal,),
+    )
     status, _ = update(callback(f"cbcyes{RUN}", checkin_pedal, "cyes", 8))
     conferir("aceitar compromisso", status, 200)
     conferir(
@@ -230,6 +248,10 @@ def main():
     respondido = sql("select answered_at from checkin where id = ?", (checkin_pedal,))[0][0]
     conferir("passo 2 agendado +60min", passo2[0][1] - respondido >= 3600, True)
     checkin_passo2 = passo2[0][0]
+    escrever(
+        "update checkin set sent_at = strftime('%s','now'), tg_message_id = 601 where id = ?",
+        (checkin_passo2,),
+    )
 
     status, _ = update(callback(f"cbb40{RUN}", checkin_passo2, "b40", 9))
     conferir("confirmar pedal", status, 200)

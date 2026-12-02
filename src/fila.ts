@@ -98,7 +98,7 @@ export async function soltarDevidos(env: Env): Promise<number> {
   for (const checkin of await db.devidos(env)) {
     const { texto, teclado } = await perguntaPara(env, checkin);
     const msg = await tg.enviar(env, cfg.tg_chat_id, texto, teclado);
-    await db.marcarEnviado(env, checkin.id, msg.message_id);
+    await db.registrarEnvio(env, checkin.id, cfg.tg_chat_id, msg.message_id);
     console.log("fila: enviado", checkin.id, checkin.habit_id, "msg", msg.message_id);
     enviados++;
   }

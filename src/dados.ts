@@ -28,11 +28,14 @@ export interface Checkin {
   answer: string | null;
   answered_at: number | null;
   answered_via: string | null;
-  // vindos do join com reminder
+  snoozes: number;
+  last_snooze_key: string | null;
+  // vindos do join com reminder/habit
   prompt: string | null;
   additive: number;
   kind: string;
   follow_up_minutes: number | null;
+  reply_window_minutes: number;
 }
 
 export interface Reminder {
@@ -50,9 +53,11 @@ const SELECT_CHECKIN = `
          r.prompt            as prompt,
          coalesce(r.additive, 0) as additive,
          coalesce(r.kind, 'simple') as kind,
-         r.follow_up_minutes as follow_up_minutes
+         r.follow_up_minutes as follow_up_minutes,
+         coalesce(h.reply_window_minutes, 60) as reply_window_minutes
     from checkin c
     left join reminder r on r.id = c.reminder_id
+    join habit h on h.id = c.habit_id
 `;
 
 export async function carregarConfig(env: Env): Promise<Config | null> {
@@ -127,15 +132,148 @@ export async function marcarEnviado(
     .run();
 }
 
+/**
+ * Marca o envio e registra a mensagem no mesmo batch. Se a segunda escrita
+ * falhasse sozinha, o lembrete existiria no Telegram sem resposta por reply.
+ */
+export async function registrarEnvio(
+  env: Env,
+  id: string,
+  chatId: string,
+  messageId: number
+): Promise<void> {
+  const agora = agoraSeg();
+  await env.DB.batch([
+    env.DB.prepare(
+      "update checkin set sent_at = ?, tg_message_id = ? where id = ?"
+    ).bind(agora, messageId, id),
+    env.DB.prepare(
+      `insert into checkin_message (chat_id, message_id, checkin_id, created_at)
+       values (?, ?, ?, ?)
+       on conflict(chat_id, message_id) do nothing`
+    ).bind(chatId, messageId, id, agora),
+  ]);
+}
+
 /** Fila do passo 2 (e de qualquer check-in criado e ainda nao enviado). */
 export async function devidos(env: Env, limite = 10): Promise<Checkin[]> {
+  // `local_date` corta check-ins velhos que ficaram sem envio; `answer is null`
+  // evita reenviar um lembrete ja respondido depois de um adiamento.
+  const hoje = partesLocais(agoraSeg(), env.TIMEZONE).data;
   const r = await env.DB.prepare(
-    `${SELECT_CHECKIN} where c.sent_at is null and c.due_at <= ? order by c.due_at limit ?`
+    `${SELECT_CHECKIN}
+      where c.sent_at is null
+        and c.answer is null
+        and c.due_at <= ?
+        and c.local_date = ?
+      order by c.due_at
+      limit ?`
   )
-    .bind(agoraSeg(), limite)
+    .bind(agoraSeg(), hoje, limite)
     .all<Checkin>();
   return r.results;
 }
+
+/** Proximo envio do mesmo habito depois deste check-in (corta a janela). */
+export async function proximoEnvioDoHabito(
+  env: Env,
+  habitId: string,
+  depois: number
+): Promise<number | null> {
+  const row = await env.DB.prepare(
+    `select min(sent_at) as t
+       from checkin
+      where habit_id = ? and sent_at is not null and sent_at > ?`
+  )
+    .bind(habitId, depois)
+    .first<{ t: number | null }>();
+  return row?.t ?? null;
+}
+
+/** Ultimos check-ins enviados (para achar o lembrete ativo mais recente). */
+export async function checkinsRecentes(
+  env: Env,
+  desde: number,
+  limite = 20
+): Promise<Checkin[]> {
+  const r = await env.DB.prepare(
+    `${SELECT_CHECKIN}
+      where c.sent_at is not null and c.sent_at >= ?
+      order by c.sent_at desc
+      limit ?`
+  )
+    .bind(desde, limite)
+    .all<Checkin>();
+  return r.results;
+}
+
+/** Ultimo check-in enviado de um dia local (para "esse lembrete expirou"). */
+export async function ultimoCheckinDoDia(
+  env: Env,
+  localDate: string
+): Promise<Checkin | null> {
+  return env.DB.prepare(
+    `${SELECT_CHECKIN}
+      where c.local_date = ? and c.sent_at is not null
+      order by c.sent_at desc
+      limit 1`
+  )
+    .bind(localDate)
+    .first<Checkin>();
+}
+
+/** Mensagem do bot (pergunta, confirmacao ou reenvio) -> check-in. */
+export async function checkinPorMensagem(
+  env: Env,
+  chatId: string,
+  messageId: number
+): Promise<Checkin | null> {
+  const row = await env.DB.prepare(
+    "select checkin_id from checkin_message where chat_id = ? and message_id = ?"
+  )
+    .bind(chatId, messageId)
+    .first<{ checkin_id: string }>();
+  return row ? carregarCheckin(env, row.checkin_id) : null;
+}
+
+export async function registrarMensagemCheckin(
+  env: Env,
+  chatId: string,
+  messageId: number,
+  checkinId: string
+): Promise<void> {
+  await env.DB.prepare(
+    `insert into checkin_message (chat_id, message_id, checkin_id, created_at)
+     values (?, ?, ?, ?)
+     on conflict(chat_id, message_id) do nothing`
+  )
+    .bind(chatId, messageId, checkinId, agoraSeg())
+    .run();
+}
+
+/**
+ * Adia 30 min. O proprio UPDATE decide: nao adia respondido, nao passa de 2
+ * adiamentos e nao aceita a mesma chave duas vezes.
+ */
+export async function adiarCheckin(
+  env: Env,
+  id: string,
+  devido: number,
+  chave: string
+): Promise<boolean> {
+  const r = await env.DB.prepare(
+    `update checkin
+        set due_at = ?, sent_at = null, snoozes = snoozes + 1, last_snooze_key = ?
+      where id = ?
+        and answered_at is null
+        and snoozes < 2
+        and (last_snooze_key is null or last_snooze_key <> ?)`
+  )
+    .bind(devido, chave, id, chave)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
 
 export async function primeiraReminder(
   env: Env,
@@ -433,14 +571,33 @@ export interface Habito {
   id: string;
   label: string;
   unit: string;
+  default_value: number | null;
 }
 
 export async function carregarHabito(
   env: Env,
   id: string
 ): Promise<Habito | null> {
-  return env.DB.prepare("select id, label, unit from habit where id = ?")
+  return env.DB.prepare(
+    "select id, label, unit, default_value from habit where id = ?"
+  )
     .bind(id)
+    .first<Habito>();
+}
+
+/** Filho de um habito de par (ex.: km do pedal), para os valores padrao. */
+export async function filhoDoHabito(
+  env: Env,
+  parentId: string
+): Promise<Habito | null> {
+  return env.DB.prepare(
+    `select id, label, unit, default_value
+       from habit
+      where parent_id = ?
+      order by sort_order
+      limit 1`
+  )
+    .bind(parentId)
     .first<Habito>();
 }
 

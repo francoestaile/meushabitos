@@ -14,16 +14,17 @@ import { iguaisSeguro } from "./seguranca";
 import { agoraSeg, partesLocais, horaLocal } from "./tempo";
 import * as db from "./dados";
 import * as tg from "./telegram";
-import { novoId } from "./ids";
 import { executar, type ResultadoCron } from "./scheduler";
 import { soltarDevidos, tecladoAgua } from "./fila";
 import * as habitos from "./habitos";
 import * as registro from "./registro";
+import * as resposta from "./resposta";
 
 interface Mensagem {
   message_id: number;
   chat: { id: number };
   text?: string;
+  reply_to_message?: { message_id: number };
 }
 
 interface Callback {
@@ -151,10 +152,22 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
     return;
   }
 
+  // 1. Reply explicito vence pendencia e texto solto.
+  if (!texto.startsWith("/") && m.reply_to_message) {
+    const c = await db.checkinPorMensagem(env, chatId, m.reply_to_message.message_id);
+    if (c) {
+      console.log("tg reply_to", m.reply_to_message.message_id, "checkin", c.id);
+      if (await responderTexto(env, m, c, m.reply_to_message.message_id)) return;
+    } else {
+      console.log("tg reply_to", m.reply_to_message.message_id, "sem checkin");
+    }
+  }
+
+  // 2. Pendencia do /registrar vence texto solto.
   const pend = await db.pendente(env, chatId);
   if (pend && !texto.startsWith("/")) {
     if (pend.kind === "bike") {
-      await concluirAjuste(env, chatId, pend, texto);
+      await concluirAjuste(env, chatId, pend, texto, m.message_id);
     } else {
       await registro.continuar(env, chatId, m.message_id, pend, texto);
     }
@@ -203,6 +216,25 @@ async function tratarMensagem(env: Env, m: Mensagem): Promise<void> {
   }
 
   if (await registro.atalho(env, chatId, texto, m.message_id)) return;
+
+  // 3. Texto solto: so vira resposta se existir lembrete ativo. Sem nenhum,
+  //    mantem o comportamento antigo ("Nao entendi") ou avisa que expirou.
+  if (!texto.startsWith("/")) {
+    const intencao = resposta.interpretar(texto);
+    if (intencao) {
+      const agora = agoraSeg();
+      const c = await resposta.checkinAtivoMaisRecente(env, agora);
+      if (c) {
+        await responderTexto(env, m, c, c.tg_message_id);
+        return;
+      }
+      const p = partesLocais(agora, env.TIMEZONE);
+      if (await db.ultimoCheckinDoDia(env, p.data)) {
+        await tg.enviar(env, chatId, "⏰ esse lembrete expirou");
+        return;
+      }
+    }
+  }
 
   await tg.enviar(env, chatId, `Não entendi.\n\n${AJUDA}`);
 }
@@ -359,7 +391,7 @@ async function tratarCallback(env: Env, cq: Callback): Promise<void> {
   const cfg = await db.carregarConfig(env);
   const chatId = cq.message ? String(cq.message.chat.id) : null;
 
-  if (!cfg?.tg_chat_id || chatId !== cfg.tg_chat_id) {
+  if (!chatId || !cfg?.tg_chat_id || chatId !== cfg.tg_chat_id) {
     await tg.responderCallback(env, cq.id);
     return;
   }
@@ -372,200 +404,141 @@ async function tratarCallback(env: Env, cq: Callback): Promise<void> {
     return;
   }
 
-  const checkinId = m[1];
-  const acao = m[2];
-  const c = await db.carregarCheckin(env, checkinId);
-  if (!c) {
-    await tg.responderCallback(env, cq.id, "Esse lembrete expirou.");
+  const intencao = intencaoDoBotao(m[2]);
+  if (!intencao) {
+    await tg.responderCallback(env, cq.id);
     return;
   }
 
+  const r = await resposta.aplicar(env, {
+    checkinId: m[1],
+    chatId,
+    intencao,
+    chave: `tg:cb:${cq.id}`,
+    via: "telegram",
+  });
+  await mostrarCallback(env, cq, chatId, r);
+}
+
+function intencaoDoBotao(acao: string): resposta.Intencao | null {
   switch (acao) {
     case "w250":
-      return registrarAgua(env, cq, c, 250);
+      return { tipo: "agua", ml: 250 };
     case "w500":
-      return registrarAgua(env, cq, c, 500);
+      return { tipo: "agua", ml: 500 };
     case "skip":
-      return pular(env, cq, c);
+      return { tipo: "nao" };
     case "sim":
-      return concluirSimples(env, cq, c);
+      return { tipo: "sim" };
     case "cyes":
-      return aceitarCompromisso(env, cq, c);
+      return { tipo: "sim" };
     case "cno":
-      return recusarCompromisso(env, cq, c);
+      return { tipo: "nao" };
     case "b40":
-      return registrarPedal(env, cq, c, 40, 10);
+      // No passo 2, `sim` grava os valores padrao do habito (40 min / 10 km).
+      return { tipo: "sim" };
     case "badj":
-      return pedirAjuste(env, cq, c);
+      return { tipo: "ajustar" };
     default:
-      await tg.responderCallback(env, cq.id);
+      return null;
   }
 }
 
-/**
- * Água é aditiva: cada toque vale. A chave por `callback_id` protege contra a
- * reentrega do MESMO toque, sem atrapalhar dois toques de verdade.
- */
-async function registrarAgua(
+/** Resposta vinda de um toque: toast no botao + edicao da mensagem. */
+async function mostrarCallback(
   env: Env,
   cq: Callback,
-  c: db.Checkin,
-  ml: number
+  chatId: string,
+  r: resposta.Resultado
 ): Promise<void> {
-  const criado = await db.inserirEvento(env, {
-    habitId: "water",
-    valor: ml,
-    origem: "telegram",
-    chave: `tg:cb:${cq.id}`,
-  });
-  if (!criado) {
-    await tg.responderCallback(env, cq.id, "já registrado");
-    return;
-  }
+  await tg.responderCallback(env, cq.id, r.toast);
+  if (!cq.message) return;
 
-  // Bookkeeping do check-in; numa água já respondida isso é no-op.
-  await db.reivindicarCheckin(env, c.id, "SIM", "telegram");
-
-  const p = partesLocais(agoraSeg(), env.TIMEZONE);
-  const total = await db.totalHoje(env, "water", p.data);
-  const alvo = Number(env.WATER_TARGET);
-  const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
-
-  await tg.responderCallback(env, cq.id, `+${ml} ml`);
-
-  let texto: string;
-  if (alvo > 0 && total >= alvo) {
-    texto = `🎉 Meta batida: ${total} ml de ${alvo}.\n\nAinda quer registrar mais?`;
-  } else {
-    const falta = alvo > 0 ? alvo - total : 0;
-    texto = `💧 +${ml} ml · hoje ${total} / ${alvo} ml (${pct}%)\nfaltam ${falta} ml`;
-  }
-  await editarSePuder(env, cq, texto, tecladoAgua(c.id));
-}
-
-async function pular(env: Env, cq: Callback, c: db.Checkin): Promise<void> {
-  const ok = await db.reivindicarCheckin(env, c.id, "NAO", "telegram");
-  await tg.responderCallback(env, cq.id, ok ? "ok" : "já respondido");
-  await editarSePuder(env, cq, "Ok, fica pra próxima 👋");
-}
-
-async function concluirSimples(env: Env, cq: Callback, c: db.Checkin): Promise<void> {
-  const ok = await db.reivindicarCheckin(env, c.id, "SIM", "telegram");
-  if (!ok) {
-    await tg.responderCallback(env, cq.id, "já registrado");
-    return;
-  }
-  const hab = await db.carregarHabito(env, c.habit_id);
-  await tg.responderCallback(env, cq.id, "anotado");
-  await editarSePuder(env, cq, `✅ ${hab?.label ?? c.habit_id} registrado.`);
-}
-
-/**
- * Compromisso (pedal das 11h): o SIM NÃO gera evento. Agenda a segunda
- * pergunta, que é a única que pode virar pedal de verdade.
- */
-async function aceitarCompromisso(env: Env, cq: Callback, c: db.Checkin): Promise<void> {
-  const ok = await db.reivindicarCheckin(env, c.id, "SIM", "telegram");
-  if (!ok) {
-    await tg.responderCallback(env, cq.id, "já registrado");
-    return;
-  }
-
-  const espera = (c.follow_up_minutes ?? 60) * 60;
-  const p = partesLocais(agoraSeg(), env.TIMEZONE);
-  const devido = agoraSeg() + espera;
-
-  await db.criarCheckin(env, {
-    reminderId: c.reminder_id,
-    habitId: c.habit_id,
-    localDate: p.data,
-    slot: c.slot,
-    step: 2,
-    parentId: c.id,
-    dueAt: devido,
-  });
-
-  await tg.responderCallback(env, cq.id, "combinado");
-  await editarSePuder(
-    env,
-    cq,
-    `✅ Combinado. Te pergunto às ${horaLocal(devido, env.TIMEZONE)}.`
-  );
-}
-
-async function recusarCompromisso(env: Env, cq: Callback, c: db.Checkin): Promise<void> {
-  const ok = await db.reivindicarCheckin(env, c.id, "NAO", "telegram");
-  await tg.responderCallback(env, cq.id, ok ? "ok" : "já respondido");
-  await editarSePuder(env, cq, "Beleza, hoje não 🚴");
-}
-
-/**
- * Pedal concluído: um toque grava DOIS eventos com o mesmo `session_id`.
- * O claim vem antes para impedir que dois toques virem dois treinos; se o
- * batch falhar, o claim é devolvido para o Telegram poder reentregar.
- */
-async function registrarPedal(
-  env: Env,
-  cq: Callback,
-  c: db.Checkin,
-  minutos: number,
-  km: number
-): Promise<void> {
-  const ok = await db.reivindicarCheckin(env, c.id, "SIM", "telegram");
-  if (!ok) {
-    await tg.responderCallback(env, cq.id, "já registrado");
-    return;
-  }
-
-  const sessao = novoId("ses");
-  const lote = [
-    db.eventoStmt(env, {
-      habitId: "bike_min",
-      valor: minutos,
-      origem: "telegram",
-      chave: `tg:cb:${cq.id}:min`,
-      sessaoId: sessao,
-    }),
-  ];
-  if (km > 0) {
-    lote.push(
-      db.eventoStmt(env, {
-        habitId: "bike_km",
-        valor: km,
-        origem: "telegram",
-        chave: `tg:cb:${cq.id}:km`,
-        sessaoId: sessao,
-      })
-    );
-  }
+  const teclado: tg.Teclado =
+    r.manterBotoesAgua && r.checkin
+      ? tecladoAgua(r.checkin.id)
+      : { inline_keyboard: [] };
 
   try {
-    await env.DB.batch(lote);
+    await tg.editar(env, chatId, cq.message.message_id, r.texto, teclado);
   } catch (e) {
-    await db.devolverCheckin(env, c.id);
-    throw e;
+    if (!(e instanceof tg.ErroTelegram)) throw e;
+    console.warn("telegram: editar:", e.message);
+    await enviarComVinculo(env, chatId, r);
   }
-
-  await tg.responderCallback(env, cq.id, "pedal registrado");
-  await editarSePuder(env, cq, `🚴 Pedal registrado: ${minutos} min e ${km} km.`);
 }
 
-async function pedirAjuste(env: Env, cq: Callback, c: db.Checkin): Promise<void> {
-  const chatId = String(cq.message?.chat.id);
-  await db.salvarPendente(env, chatId, c.id, "bike");
-  await tg.responderCallback(env, cq.id, "manda os números");
-  await editarSePuder(
-    env,
-    cq,
-    "Manda os minutos e os km, separados por espaço.\nEx: 35 12\n\nSem os km? Manda só os minutos."
-  );
+/** Resposta vinda de texto: edita o lembrete original e tira os botoes. */
+async function mostrarTexto(
+  env: Env,
+  chatId: string,
+  messageId: number | null,
+  r: resposta.Resultado
+): Promise<void> {
+  if (r.editarOriginal && messageId !== null) {
+    try {
+      await tg.editar(env, chatId, messageId, r.texto, { inline_keyboard: [] });
+      return;
+    } catch (e) {
+      if (!(e instanceof tg.ErroTelegram)) throw e;
+      console.warn("telegram: editar:", e.message);
+    }
+  }
+  await enviarComVinculo(env, chatId, r);
 }
 
+/**
+ * Fallback quando o Telegram recusa a edicao (mensagem antiga, por exemplo).
+ * A mensagem nova tambem entra em `checkin_message`, para um reply nela
+ * continuar apontando para o mesmo check-in.
+ */
+async function enviarComVinculo(
+  env: Env,
+  chatId: string,
+  r: resposta.Resultado
+): Promise<void> {
+  try {
+    const msg = await tg.enviar(env, chatId, r.texto);
+    if (r.checkin) {
+      await db.registrarMensagemCheckin(env, chatId, msg.message_id, r.checkin.id);
+    }
+  } catch (e) {
+    if (!(e instanceof tg.ErroTelegram)) throw e;
+    console.warn("telegram: enviar:", e.message);
+  }
+}
+
+async function responderTexto(
+  env: Env,
+  m: Mensagem,
+  c: db.Checkin,
+  editarMsgId: number | null
+): Promise<boolean> {
+  const intencao = resposta.interpretar(m.text ?? "");
+  if (!intencao) return false;
+
+  const chatId = String(m.chat.id);
+  const r = await resposta.aplicar(env, {
+    checkinId: c.id,
+    chatId,
+    intencao,
+    chave: `tg:msg:${m.message_id}`,
+    via: "telegram",
+  });
+  await mostrarTexto(env, chatId, editarMsgId, r);
+  return true;
+}
+
+/**
+ * Ajuste do pedal por texto (depois do botao "ajustar"). A gravacao tambem
+ * passa por `aplicar`; aqui so ficam a leitura dos numeros e a pendencia.
+ */
 async function concluirAjuste(
   env: Env,
   chatId: string,
   pend: db.Pendente,
-  texto: string
+  texto: string,
+  messageId: number
 ): Promise<void> {
   const nums = (texto.match(/\d+/g) ?? []).map(Number);
   if (!nums.length) {
@@ -576,15 +549,6 @@ async function concluirAjuste(
   const minutos = nums[0];
   const km = nums.length > 1 ? nums[1] : 0;
 
-  if (minutos <= 0 || minutos > 600) {
-    await tg.enviar(env, chatId, "Minutos fora de faixa (1 a 600).");
-    return;
-  }
-  if (km > 300) {
-    await tg.enviar(env, chatId, "Quilômetros fora de faixa (até 300).");
-    return;
-  }
-
   const c = pend.checkin_id
     ? await db.carregarCheckin(env, pend.checkin_id)
     : null;
@@ -594,62 +558,25 @@ async function concluirAjuste(
     return;
   }
 
-  const ok = await db.reivindicarCheckin(env, c.id, "SIM", "telegram");
-  if (!ok) {
-    await db.limparPendente(env, chatId);
-    await tg.enviar(env, chatId, "Esse pedal já estava registrado.");
-    return;
-  }
-
-  const sessao = novoId("ses");
-  const lote = [
-    db.eventoStmt(env, {
-      habitId: "bike_min",
-      valor: minutos,
-      origem: "telegram",
-      chave: `ajuste:${c.id}:min`,
-      sessaoId: sessao,
-    }),
-  ];
-  if (km > 0) {
-    lote.push(
-      db.eventoStmt(env, {
-        habitId: "bike_km",
-        valor: km,
-        origem: "telegram",
-        chave: `ajuste:${c.id}:km`,
-        sessaoId: sessao,
-      })
-    );
-  }
-
-  try {
-    await env.DB.batch(lote);
-  } catch (e) {
-    await db.devolverCheckin(env, c.id);
-    throw e;
-  }
-
-  await db.limparPendente(env, chatId);
-  await tg.enviar(
-    env,
+  const r = await resposta.aplicar(env, {
+    checkinId: c.id,
     chatId,
-    `🚴 Anotado: ${minutos} min${km > 0 ? ` e ${km} km` : ""}.`
-  );
-}
+    intencao: { tipo: "ajuste", minutos, km },
+    chave: `tg:msg:${messageId}`,
+    via: "telegram",
+  });
 
-async function editarSePuder(
-  env: Env,
-  cq: Callback,
-  texto: string,
-  teclado?: tg.Teclado
-): Promise<void> {
-  if (!cq.message) return;
-  await tg.editar(
-    env,
-    String(cq.message.chat.id),
-    cq.message.message_id,
-    texto,
-    teclado
-  );
+  // Erro de faixa mantem a pendencia para o dono tentar de novo. Os erros
+  // terminais (expirou, ja respondido) limpam.
+  if (
+    r.ok ||
+    r.motivo === "expirado" ||
+    r.motivo === "ja_registrado" ||
+    r.motivo === "ja_respondido" ||
+    r.motivo === "sem_checkin"
+  ) {
+    await db.limparPendente(env, chatId);
+  }
+
+  await mostrarTexto(env, chatId, c.tg_message_id, r);
 }
