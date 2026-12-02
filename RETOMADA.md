@@ -5,6 +5,18 @@ lembretes automáticos ligados e registro livre funcionando. Este arquivo é
 autossuficiente: qualquer assistente consegue continuar daqui sem o histórico
 da conversa.
 
+## Atualização 02/12/2026 09:30
+
+- Primeiro lembrete automático confirmado: `water-09`, 02/12 **09:00**,
+  `status=sent`, `reason=ok`, `gap_minutes=748`.
+- O botão de 250 ml foi usado: check-in `chk_Z8T8YYMYXYVH` respondido `SIM` às
+  **09:19**, evento `water 250 ml` com chave `tg:cb:...`.
+- Produção agora: `event=47`, `checkin=6`, `reminder_log=1`, `pending_input=0`,
+  `reminder=13`, `habit=7`.
+- Pedido novo **em desenho, ainda não codado**: responder lembretes por texto
+  (quick reply da notificação do Android e, no futuro, smartwatch). O próximo
+  passo do Bloco A (`/habito`) fica depois desse desenho.
+
 ---
 
 ## 1. Estado agora
