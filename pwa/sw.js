@@ -7,7 +7,7 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v3";
+const CACHE = "habitos-v5";
 const CASCA = [
   "/",
   "/index.html",

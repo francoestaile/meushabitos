@@ -39,6 +39,39 @@ function esc(texto) {
   })[c]);
 }
 
+const MASCOTES = [
+  "/assets/personagem_urso.png",
+  "/assets/personagem_robo.png",
+  "/assets/personagem_etezinho.png",
+  "/assets/personagem_fera.png",
+  "/assets/personagem_barbudo.png",
+  "/assets/personagem_pe_grande.png",
+  "/assets/personagem_eterrobo.png",
+  "/assets/personagem_mao_sistina.png",
+  "/assets/personagem_drag_queen.png",
+];
+
+function diaNumero(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!m) return Math.floor(Date.now() / 86400000);
+  return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000);
+}
+
+function mascoteDoDia(iso) {
+  const idx = ((diaNumero(iso) % MASCOTES.length) + MASCOTES.length) % MASCOTES.length;
+  return MASCOTES[idx];
+}
+
+function aplicarMascote(iso) {
+  const img = $("#mascote");
+  if (img) img.src = mascoteDoDia(iso);
+}
+
+function iconeHabitHtml(item, extraClass = "") {
+  const emoji = item.emoji || "•";
+  return `<span class="emoji ${extraClass}" aria-hidden="true">${esc(emoji)}</span>`;
+}
+
 function hora(epoch) {
   return new Intl.DateTimeFormat("pt-BR", {
     timeZone: estado.tz,
@@ -279,8 +312,6 @@ function cartao(linha) {
   const pct = percentual(linha);
   const placarTxt = placar(linha);
   const detalhe = detalheHoje(linha);
-  const emoji = item.emoji || "•";
-
   let acoes = "";
   if (item.kind === "pair" && item.filhos.length) {
     const partes = [item, ...item.filhos].map(
@@ -308,16 +339,17 @@ function cartao(linha) {
   }
 
   const linhaPlacar = placarTxt ?? (detalhe || "sem meta");
+  const seloMeta = "";
 
   return `<article class="cartao-habito${linha.bateu ? " bateu" : ""}" data-habit-card="${esc(item.id)}">
     <header>
-      <span class="emoji" aria-hidden="true">${esc(emoji)}</span>
+      ${iconeHabitHtml(item)}
       <div class="rotulo">
         <h3>${esc(item.label)}</h3>
         <p class="placar">${esc(linhaPlacar)}</p>
         ${placarTxt && detalhe ? `<p class="suave detalhe">${esc(detalhe)}</p>` : ""}
       </div>
-      ${pct !== null ? `<span class="selo">${pct}%</span>` : ""}
+      ${pct !== null ? `<span class="selo">${seloMeta}${pct}%</span>` : ""}
     </header>
     ${
       pct !== null
@@ -334,7 +366,7 @@ function cartao(linha) {
 
 function renderHoje(dados) {
   const cartoes = (dados.habitos ?? []).map(cartao).join("");
-  $("#cartoes").innerHTML = cartoes || `<p class="suave">Nenhum hábito ativo.</p>`;
+  $("#cartoes").innerHTML = cartoes || `<p class="suave vazio-estado"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="48" height="48" /> Nenhum hábito ativo.</p>`;
   renderEventos(dados.eventos ?? []);
 }
 
@@ -370,7 +402,7 @@ function descricaoGrupo(grupo) {
 function renderEventos(eventos) {
   const grupos = gruposDe(eventos);
   if (!grupos.length) {
-    $("#eventos").innerHTML = `<li class="vazio suave">Nada registrado ainda hoje.</li>`;
+    $("#eventos").innerHTML = `<li class="vazio suave"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="40" height="40" /> Nada registrado ainda hoje.</li>`;
     return;
   }
 
@@ -597,7 +629,7 @@ function renderHabitos(pais) {
     .map(
       (h) => `<li class="gestao-item${h.active ? "" : " off"}">
         <div class="gestao-texto">
-          <strong>${esc(h.emoji || "•")} ${esc(h.label)}</strong>
+          <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}</strong>
           <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(
         h.unit
       )}${h.default_value ? ` · padrão ${fmt(h.default_value)}` : ""} · ${esc(metaTexto(h))}</span>
@@ -654,7 +686,7 @@ function renderLembretesGestao(pais) {
 
       return `<li class="gestao-item">
         <div class="gestao-texto">
-          <strong>${esc(h.emoji || "•")} ${esc(h.label)}${avisoHabito}</strong>
+          <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}${avisoHabito}</strong>
           <span class="suave">${esc(resumo)}</span>
         </div>
         ${botaoAtivo}
@@ -678,15 +710,23 @@ function renderAjustes() {
 // Escritas
 // ---------------------------------------------------------------------------
 
-function aviso(texto, tipo = "ok") {
+function personagemAleatorio() {
+  return MASCOTES[Math.floor(Math.random() * MASCOTES.length)];
+}
+
+function aviso(texto, tipo = "ok", opcoes = {}) {
   const caixa = $("#aviso");
-  caixa.textContent = texto;
-  caixa.className = `aviso ${tipo}`;
+  const sprite = opcoes.sprite || (tipo === "ok" ? personagemAleatorio() : null);
+  caixa.className = `aviso ${tipo}${sprite ? " aviso-pixel" : ""}`;
   caixa.hidden = false;
   clearTimeout(aviso.timer);
-  aviso.timer = setTimeout(() => {
-    caixa.hidden = true;
-  }, 3200);
+  if (sprite) {
+    caixa.innerHTML = `<img class="pixel aviso-sprite" src="${esc(sprite)}" alt="" width="48" height="48" /><span class="aviso-texto">${esc(texto)}</span>`;
+    aviso.timer = setTimeout(() => { caixa.hidden = true; }, 2500);
+  } else {
+    caixa.textContent = texto;
+    aviso.timer = setTimeout(() => { caixa.hidden = true; }, 3200);
+  }
 }
 
 async function comTrava(acao) {
@@ -757,8 +797,13 @@ $("#cartoes").addEventListener("click", (ev) => {
     const nota = notaDoCartao(id);
     comTrava(async () => {
       await registrar(id, valor, nota);
-      aviso("Registrado.");
+      const antes = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
+      const unidade = antes?.item?.unit || "";
+      let msg = `+${fmt(valor)} ${unidade}`.trim();
       await carregarHoje();
+      const depois = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
+      if (depois?.bateu && !antes?.bateu) msg += " · meta batida!";
+      aviso(msg);
       estado.semanaCarregada = false;
       estado.progressoCarregada = false;
     });
@@ -772,7 +817,8 @@ $("#cartoes").addEventListener("click", (ev) => {
       const linha = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
       if (!linha) throw new Error("hábito não encontrado");
       await registrarSessao(linha.item, nota);
-      aviso("Sessão registrada.");
+      const partes = [linha.item, ...(linha.item.filhos || [])].map((f) => `+${fmt(f.default_value ?? 0)} ${f.unit}`);
+      aviso(partes.join(" · "));
       await carregarHoje();
       estado.semanaCarregada = false;
       estado.progressoCarregada = false;
@@ -795,7 +841,9 @@ $("#cartoes").addEventListener("submit", (ev) => {
   comTrava(async () => {
     await registrar(id, valor, nota);
     campo.value = "";
-    aviso("Registrado.");
+    const linha = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
+    const unidade = linha?.item?.unit || "";
+    aviso(`+${fmt(valor)} ${unidade}`.trim());
     await carregarHoje();
     estado.semanaCarregada = false;
     estado.progressoCarregada = false;

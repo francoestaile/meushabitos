@@ -165,6 +165,18 @@ da conversa.
   `reminder 13`, `habit 9`, `checkin_message 11`, `pending_input 0` (iguais).
 - Deploy `298d5820`; sem migração.
 
+## Atualização 03/12/2026 — visual pixel art (Stardew)
+
+- Visual “pixel aconchegante”: paleta pergaminho/madeira do `theme.css`,
+  bordas/sombras em bloco, abas/títulos/selos com `Pixelify Sans`; corpo e
+  números em fonte do sistema para legibilidade no Android.
+- Hábitos mantêm **emojis padrão** (sem substituir por sprites de hábito).
+- Mascotes só no login e em estados vazios. Ao registrar, toast pixel (~2,5s)
+  com personagem aleatório e valor registrado (ex.: `+250 ml`, meta batida).
+- Sem migração. Contagens antes/depois: `event 54`, `checkin 14`,
+  `reminder_log 7`, `reminder 13`, `habit 9`, `checkin_message 12`,
+  `pending_input 0` (iguais). Deploy `e44c28d2`.
+
 ---
 
 ## 1. Estado agora
@@ -177,14 +189,14 @@ da conversa.
 | Cron | **ligado**: `*/10 * * * *` UTC = lembretes 09:00–20:50 + resumo de domingo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
 | Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
-| Deploy | `298d5820-d871-43f7-b956-18e6ba619877` |
+| Deploy | `e44c28d2-7d94-49fe-b192-808185e4dd39` |
 | Git | branch `main`, alterações desta fase prontas para commit |
 
 Produção depois do deploy:
 
 ```
-event = 53   checkin = 13   reminder = 13
-reminder_log = 6   checkin_message = 11   habit = 9   pending_input = 0
+event = 54   checkin = 14   reminder = 13
+reminder_log = 7   checkin_message = 12   habit = 9   pending_input = 0
 ```
 
 ### Ponto de restauração
