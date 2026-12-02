@@ -115,7 +115,7 @@ da conversa.
 | Cron | **ligado**: `*/10 12-23 * * *` UTC = **09:00–20:50** em São Paulo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
 | Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
-| Últimos commits | `522267b` (/lembretes), `5d734ca` (cron 10 min + cooldown), `3088d2f` (resposta por texto) |
+| Últimos commits | `ea6d2a0` (/habito), `522267b` (/lembretes), `5d734ca` (cron 10 min + cooldown) |
 | Git | branch `main`, árvore limpa |
 
 Produção na hora da pausa:
