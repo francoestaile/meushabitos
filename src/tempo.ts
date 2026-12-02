@@ -55,6 +55,31 @@ export function diaDaSemana(epochSeg: number, tz: string): number {
   return js === 0 ? 7 : js;
 }
 
+/** Segunda e domingo da semana ISO que contem `localDate` ("YYYY-MM-DD"). */
+export function semanaLocal(localDate: string): { inicio: string; fim: string } {
+  const [ano, mes, dia] = localDate.split("-").map(Number);
+  const base = new Date(Date.UTC(ano, mes - 1, dia));
+  const dow = base.getUTCDay(); // 0 = domingo
+  const recuo = dow === 0 ? -6 : 1 - dow;
+  const inicio = new Date(base);
+  inicio.setUTCDate(base.getUTCDate() + recuo);
+  const fim = new Date(inicio);
+  fim.setUTCDate(inicio.getUTCDate() + 6);
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  return { inicio: iso(inicio), fim: iso(fim) };
+}
+
+/** Numero da semana ISO, para a chave do resumo semanal ('2026-W49'). */
+export function semanaIso(localDate: string): string {
+  const [ano, mes, dia] = localDate.split("-").map(Number);
+  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  const dow = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dow); // quinta da semana ISO
+  const inicioAno = Date.UTC(d.getUTCFullYear(), 0, 1);
+  const semana = Math.ceil(((d.getTime() - inicioAno) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(semana).padStart(2, "0")}`;
+}
+
 /** Quanto o fuso esta a frente de UTC naquele instante, em segundos. */
 function deslocamento(epochSeg: number, tz: string): number {
   const fmt = new Intl.DateTimeFormat("en-CA", {
