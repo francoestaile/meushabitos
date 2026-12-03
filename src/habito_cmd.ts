@@ -38,6 +38,8 @@ interface Callback {
 interface Dados {
   nome?: string;
   unidade?: string;
+  log_mode?: "value" | "set";
+  rep_presets?: number[];
   meta?: habitos.Meta | null;
 }
 
@@ -260,16 +262,48 @@ async function pedirUnidade(env: Env, chatId: string, dados: Dados): Promise<voi
   );
 }
 
+async function pedirModo(env: Env, chatId: string, dados: Dados): Promise<void> {
+  await salvarPasso(env, chatId, dados, "modo");
+  await tg.enviar(
+    env,
+    chatId,
+    [
+      "🆕 Novo hábito (3/6)",
+      `Unidade: ${dados.unidade}`,
+      "Modo de registro:",
+      "1) valor normal",
+      "2) por série (cada toque = 1 série; você informa repetições)",
+      "Responda 1 ou 2.",
+    ].join("\n"),
+    BOTOES_CANCELAR
+  );
+}
+
+async function pedirPresets(env: Env, chatId: string, dados: Dados): Promise<void> {
+  await salvarPasso(env, chatId, dados, "presets");
+  await tg.enviar(
+    env,
+    chatId,
+    [
+      "🆕 Novo hábito (4/6)",
+      "Botões de repetição (separados por vírgula).",
+      "Ex: 10,12,15,20  — ou mande \"pular\" para usar 10,12,15,20.",
+    ].join("\n"),
+    BOTOES_CANCELAR
+  );
+}
+
 async function pedirMeta(env: Env, chatId: string, dados: Dados): Promise<void> {
   await salvarPasso(env, chatId, dados, "meta");
   await tg.enviar(
     env,
     chatId,
     [
-      "➕ Novo hábito (3/4)",
+      `🆕 Novo hábito (${dados.log_mode === "set" ? "5/6" : "4/5"})`,
       `Unidade: ${dados.unidade}`,
-      "Meta? Ex: 30, 3 sessoes, 20 semana.",
-      "Mande \"pular\" para criar sem meta.",
+      dados.log_mode === "set"
+        ? "Meta semanal? Ex: 3 dias, 3. Mande \"pular\" para sem meta."
+        : "Meta? Ex: 30, 3 sessoes, 20 semana, 3 dias. Mande \"pular\" para sem meta.",
     ].join("\n"),
     BOTOES_CANCELAR
   );
@@ -326,6 +360,34 @@ export async function continuar(
         throw new ErroHabitoCmd("A unidade precisa ter de 1 a 12 caracteres.");
       }
       dados.unidade = t;
+      await pedirModo(env, chatId, dados);
+      return;
+    }
+
+    if (pend.step === "modo") {
+      const v = semAcento(t);
+      if (/^(2|serie|series|por serie|s)$/.test(v)) {
+        dados.log_mode = "set";
+        dados.rep_presets = [10, 12, 15, 20];
+        await pedirPresets(env, chatId, dados);
+      } else if (/^(1|valor|normal|v)$/.test(v)) {
+        dados.log_mode = "value";
+        dados.rep_presets = [];
+        await pedirMeta(env, chatId, dados);
+      } else {
+        throw new ErroHabitoCmd("Responda 1 para valor normal ou 2 para por série.");
+      }
+      return;
+    }
+
+    if (pend.step === "presets") {
+      if (/^(pular|auto|padrao|padrão)$/i.test(t)) {
+        dados.rep_presets = [10, 12, 15, 20];
+      } else {
+        const nums = habitos.normalizarRepPresets(t);
+        if (!nums.length) throw new ErroHabitoCmd("Informe números separados por vírgula. Ex: 10,12,15,20");
+        dados.rep_presets = nums;
+      }
       await pedirMeta(env, chatId, dados);
       return;
     }
@@ -355,9 +417,12 @@ export async function continuar(
         label: dados.nome,
         unit: dados.unidade,
         alias,
+        defaultValue: dados.log_mode === "set" ? (dados.rep_presets?.[dados.rep_presets.length - 1] ?? 20) : null,
         targetValue: meta?.valor ?? null,
         targetPeriod: meta?.periodo ?? null,
         targetMode: meta?.modo ?? null,
+        logMode: dados.log_mode ?? "value",
+        repPresets: dados.rep_presets ?? [],
       });
 
       await db.limparPendente(env, chatId);

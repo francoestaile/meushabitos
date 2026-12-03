@@ -301,7 +301,34 @@ function percentual(linha) {
   return Math.min(100, Math.round((feito / meta.valor) * 100));
 }
 
+function eventosDoHabitoHoje(habitId) {
+  return (estado.hoje?.eventos ?? []).filter((e) => e.habit_id === habitId && !e.deleted_at);
+}
+
+function agruparSeries(eventos) {
+  const grupos = new Map();
+  const ordem = [];
+  for (const ev of eventos) {
+    const v = Number(ev.value);
+    if (!Number.isFinite(v)) continue;
+    const k = String(v);
+    if (!grupos.has(k)) { grupos.set(k, { v, n: 0 }); ordem.push(k); }
+    grupos.get(k).n += 1;
+  }
+  return { grupos: ordem.map((k) => grupos.get(k)), total: eventos.length };
+}
+
+function resumoSeries(linha) {
+  const evs = eventosDoHabitoHoje(linha.item.id);
+  if (!evs.length) return "";
+  const { grupos, total } = agruparSeries(evs);
+  const partes = grupos.map((g) => `${g.n} × ${fmt(g.v)}`);
+  const sNome = total === 1 ? "série" : "séries";
+  return `${partes.join(" + ")} · ${total} ${sNome}`;
+}
+
 function detalheHoje(linha) {
+  if (linha.item.log_mode === "set") return resumoSeries(linha);
   return linha.valores
     .filter((v) => Number(v.hoje) > 0)
     .map((v) => `${fmt(v.hoje)} ${v.unit}`)
@@ -321,6 +348,19 @@ function cartao(linha) {
     acoes = `<button class="botao" type="button" data-sessao="${esc(item.id)}">Sessão (${esc(
       partes.join(" · ")
     )})</button>`;
+  } else if (item.log_mode === "set") {
+    const presets = Array.isArray(item.rep_presets) && item.rep_presets.length ? item.rep_presets : [10, 12, 15, 20];
+    const evs = eventosDoHabitoHoje(item.id);
+    const ultimo = evs.length ? Number(evs[evs.length - 1].value) : (Number(item.default_value) > 0 ? Number(item.default_value) : null);
+    acoes = presets.map((v) => {
+      const cls = ultimo !== null && Number(v) === Number(ultimo) ? " botao botao-ultimo" : "botao";
+      return `<button class="${cls}" type="button" data-add="${esc(item.id)}" data-valor="${v}" aria-label="Série de ${fmt(v)} ${esc(item.unit)}">${fmt(v)}</button>`;
+    }).join("");
+    acoes += `<form class="outro" data-add-form="${esc(item.id)}">
+      <input type="number" min="1" step="1" inputmode="numeric" placeholder="outro"
+             aria-label="Outro valor para ${esc(item.label)}" />
+      <button class="botao-fantasma" type="submit" title="Adicionar série">+</button>
+    </form>`;
   } else {
     const padrao = Number(item.default_value) > 0 ? Number(item.default_value) : 1;
     const valores = [...new Set([padrao, padrao * 2])];
@@ -609,7 +649,7 @@ function renderProgresso() {
 function metaTexto(h) {
   if (!h.meta) return "sem meta";
   if (h.meta.modo === "sessions") return `${fmt(h.meta.valor)} sessões/semana`;
-  if (h.meta.modo === "days") return `${fmt(h.meta.valor)} vezes/semana`;
+  if (h.meta.modo === "days") return `${fmt(h.meta.valor)} dias/semana`;
   return h.meta.periodo === "week"
     ? `${fmt(h.meta.valor)} ${h.unit}/semana`
     : `${fmt(h.meta.valor)} ${h.unit}/dia`;
@@ -970,6 +1010,10 @@ $("#habitos-lista").addEventListener("click", (ev) => {
       else sel.value = "sum_week";
     }
     form.querySelector("input[name=emoji]").value = h.emoji || "";
+    const lm = form.querySelector("select[name=log_mode]");
+    if (lm) lm.value = h.log_mode === "set" ? "set" : "value";
+    const rp = form.querySelector("input[name=rep_presets]");
+    if (rp) rp.value = Array.isArray(h.rep_presets) && h.rep_presets.length ? h.rep_presets.join(", ") : "10, 12, 15, 20";
     $("#titulo-form-habito").textContent = "Editar hábito";
     $("#btn-salvar-habito").textContent = "Salvar alterações";
     $("#cancelar-edicao-habito").hidden = false;
@@ -988,9 +1032,15 @@ $("#form-habito").addEventListener("submit", (ev) => {
   const metaRaw = String(dados.get("meta") || "").replace(",", ".").trim();
   const defRaw = String(dados.get("default_value") || "").replace(",", ".").trim();
   const emoji = String(dados.get("emoji") || "").trim();
+  const logMode = String(dados.get("log_mode") || "value") === "set" ? "set" : "value";
+  const repPresetsRaw = String(dados.get("rep_presets") || "");
+  const repPresets = repPresetsRaw
+    .split(/[,\s]+/)
+    .map((x) => Number(x.replace(",", ".")))
+    .filter((x) => Number.isFinite(x) && x > 0);
   if (!label || !unit) return;
 
-  const corpo = { label, unit };
+  const corpo = { label, unit, log_mode: logMode, rep_presets: [...new Set(repPresets)].slice(0, 12) };
   if (emoji) corpo.emoji = emoji;
   else corpo.emoji = "";
 

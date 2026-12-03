@@ -33,6 +33,8 @@ export interface ItemMenu {
   emoji: string | null;
   unit: string;
   default_value: number | null;
+  log_mode: "value" | "set";
+  rep_presets: number[];
   kind: "single" | "pair";
   filhos: Filho[];
   meta: Meta | null;
@@ -54,6 +56,8 @@ export interface NovoHabito {
   targetValue?: number | null;
   targetPeriod?: string | null;
   targetMode?: string | null;
+  logMode?: string | null;
+  repPresets?: number[] | null;
   parentId?: string | null;
 }
 
@@ -82,13 +86,15 @@ interface HabitoRow {
   target_value: number | null;
   target_period: string | null;
   target_mode: string | null;
+  log_mode: string | null;
+  rep_presets: string | null;
   active: number;
   sort_order: number;
 }
 
 const COLUNAS = `
   id, label, unit, default_value, alias, emoji, parent_id,
-  target_value, target_period, target_mode, active, sort_order
+  target_value, target_period, target_mode, log_mode, rep_presets, active, sort_order
 `;
 
 /** "Corrida (min)" -> "Corrida". Usado so para o rotulo do menu. */
@@ -110,6 +116,30 @@ function metaDe(row: {
   return { valor: Number(row.target_value), periodo, modo };
 }
 
+export function parseRepPresets(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    const nums = v.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
+    return [...new Set(nums)].slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+export function normalizarRepPresets(vals: unknown): number[] {
+  const arr = Array.isArray(vals) ? vals : typeof vals === "string" ? vals.split(/[,\s]+/) : [];
+  const nums = arr
+    .map((x) => Number(String(x).replace(",", ".")))
+    .filter((x) => Number.isFinite(x) && x > 0);
+  return [...new Set(nums)].slice(0, 12);
+}
+
+export function normalizarLogMode(v: unknown): "value" | "set" {
+  return v === "set" ? "set" : "value";
+}
+
 function itemDe(row: HabitoRow, filhos: Filho[]): ItemMenu {
   return {
     id: row.id,
@@ -118,6 +148,8 @@ function itemDe(row: HabitoRow, filhos: Filho[]): ItemMenu {
     emoji: row.emoji,
     unit: row.unit,
     default_value: row.default_value,
+    log_mode: normalizarLogMode(row.log_mode),
+    rep_presets: parseRepPresets(row.rep_presets),
     kind: filhos.length ? "pair" : "single",
     filhos,
     meta: metaDe(row),
@@ -293,12 +325,17 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
   const id = novoId("hb");
   const valorPadrao =
     p.defaultValue !== null && p.defaultValue !== undefined ? Number(p.defaultValue) : null;
+  const logMode = normalizarLogMode(p.logMode);
+  const repPresets = logMode === "set" ? normalizarRepPresets(p.repPresets ?? []) : [];
+  if (logMode === "set" && p.parentId) {
+    throw new ErroHabito("Modo por série não pode ser usado em hábito filho de par.");
+  }
 
   await env.DB.prepare(
     `insert into habit
        (id, label, unit, default_value, sort_order, active,
-        alias, emoji, parent_id, target_value, target_period, target_mode)
-     values (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`
+        alias, emoji, parent_id, target_value, target_period, target_mode, log_mode, rep_presets)
+     values (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -311,7 +348,9 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
       p.parentId ?? null,
       alvo,
       periodo,
-      modo
+      modo,
+      logMode,
+      JSON.stringify(repPresets)
     )
     .run();
 
@@ -322,6 +361,8 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
     emoji: p.emoji ?? null,
     unit,
     default_value: valorPadrao,
+    log_mode: logMode,
+    rep_presets: repPresets,
     kind: p.parentId ? "pair" : "single",
     filhos: [],
     meta: alvo === null ? null : { valor: alvo, periodo: periodo as "day" | "week", modo: modo as "sum" | "sessions" | "days" },
@@ -387,13 +428,15 @@ export async function todos(env: Env): Promise<
       emoji: string | null;
       unit: string;
       default_value: number | null;
+      log_mode: "value" | "set";
+      rep_presets: number[];
       meta: Meta | null;
     }
   >
 > {
   const r = await env.DB.prepare(
     `select id, label, alias, active, parent_id, emoji, unit, default_value,
-            target_value, target_period, target_mode
+            target_value, target_period, target_mode, log_mode, rep_presets
        from habit order by sort_order`
   ).all<{
     id: string;
@@ -407,6 +450,8 @@ export async function todos(env: Env): Promise<
     target_value: number | null;
     target_period: string | null;
     target_mode: string | null;
+    log_mode: string | null;
+    rep_presets: string | null;
   }>();
 
   return r.results.map((h) => ({
@@ -418,6 +463,8 @@ export async function todos(env: Env): Promise<
     emoji: h.emoji,
     unit: h.unit,
     default_value: h.default_value,
+    log_mode: normalizarLogMode(h.log_mode),
+    rep_presets: parseRepPresets(h.rep_presets),
     meta: metaDe(h),
   }));
 }

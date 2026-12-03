@@ -125,10 +125,28 @@ function tecladoDose(): tg.Teclado {
     inline_keyboard: [
       [
         { text: "💧 250 ml", callback_data: "r:water:w250" },
-        { text: "💧💧 500 ml", callback_data: "r:water:w500" },
+        { text: "💧 500 ml", callback_data: "r:water:w500" },
       ],
     ],
   };
+}
+
+async function ultimoValorSet(env: Env, habitId: string): Promise<number | null> {
+  const r = await env.DB.prepare(
+    `select value from event where habit_id = ? and deleted_at is null order by rowid desc limit 1`
+  ).bind(habitId).first<{ value: number }>();
+  return r ? Number(r.value) : null;
+}
+
+function tecladoSet(item: habitos.ItemMenu, ultimo: number | null): tg.Teclado {
+  const presets = item.rep_presets?.length ? item.rep_presets : [10, 12, 15, 20];
+  const botoes = presets.map((v) => ({
+    text: ultimo !== null && Number(v) === Number(ultimo) ? `• ${formatar(v)} •` : `${formatar(v)}`,
+    callback_data: `r:set:${item.id}:${v}`,
+  }));
+  const linhas: tg.Botao[][] = [];
+  for (let i = 0; i < botoes.length; i += 4) linhas.push(botoes.slice(i, i + 4));
+  return { inline_keyboard: linhas };
 }
 
 function textoAgua(total: number, alvo: number): string {
@@ -157,9 +175,18 @@ async function pedirValor(
   editar?: Callback
 ): Promise<void> {
   await db.salvarPendenteRegistro(env, chatId, item.id, "valor", null);
+  if (item.log_mode === "set" && !item.filhos.length) {
+    const ultimo = await ultimoValorSet(env, item.id);
+    const sugestao = ultimo ?? (Number(item.default_value) > 0 ? Number(item.default_value) : 20);
+    const texto = `${item.emoji ?? "🏋️"} ${item.label}\nQuantas repetições na série? Toque um botão ou mande o número.`;
+    const teclado = tecladoSet(item, sugestao);
+    if (editar?.message) await tg.editar(env, chatId, editar.message.message_id, texto, teclado);
+    else await tg.enviar(env, chatId, texto, teclado);
+    return;
+  }
   const texto = item.filhos.length
-    ? `${item.emoji ?? "•"} ${item.label}\nManda os valores: ${exemplo(item)}.`
-    : `${item.emoji ?? "•"} ${item.label}\nQuanto? Manda o número em ${item.unit}.`;
+    ? `${item.emoji ?? "📌"} ${item.label}\nManda os valores: ${exemplo(item)}.`
+    : `${item.emoji ?? "📌"} ${item.label}\nQuanto? Manda o número em ${item.unit}.`;
 
   if (editar?.message) {
     await tg.editar(env, chatId, editar.message.message_id, texto);
@@ -181,6 +208,12 @@ export async function tratarCallback(env: Env, cq: Callback): Promise<boolean> {
   const dose = /^r:water:(w250|w500)$/.exec(data);
   if (dose) {
     await registrarDose(env, cq, chatId, dose[1] === "w500" ? 500 : 250);
+    return true;
+  }
+
+  const setCb = /^r:set:([a-z0-9_]+):([0-9]+(?:\.[0-9]+)?)$/.exec(data);
+  if (setCb) {
+    await registrarSet(env, cq, chatId, setCb[1], Number(setCb[2]));
     return true;
   }
 
@@ -257,6 +290,50 @@ async function registrarDose(
       `+${ml} ml · ${textoAgua(total, alvo)}`,
       tecladoDose()
     );
+  }
+}
+
+async function registrarSet(
+  env: Env,
+  cq: Callback,
+  chatId: string,
+  habitId: string,
+  reps: number
+): Promise<void> {
+  const item = (await habitos.menu(env)).find((i) => i.id === habitId);
+  if (!item) {
+    await tg.responderCallback(env, cq.id, "Hábito não encontrado.");
+    return;
+  }
+  if (!Number.isFinite(reps) || reps <= 0) {
+    await tg.responderCallback(env, cq.id, "Valor inválido.");
+    return;
+  }
+  const criado = await db.inserirEvento(env, {
+    habitId,
+    valor: reps,
+    origem: "telegram",
+    chave: `tg:cb:${cq.id}`,
+  });
+  if (!criado) {
+    await tg.responderCallback(env, cq.id, "já registrado");
+    return;
+  }
+  await tg.responderCallback(env, cq.id, `+1 série (${formatar(reps)})`);
+  const p = partesLocais(agoraSeg(), env.TIMEZONE);
+  const eventos = await env.DB.prepare(
+    `select value from event where habit_id=? and local_date=? and deleted_at is null order by rowid asc`
+  ).bind(habitId, p.data).all<{ value: number }>();
+  const vals = eventos.results.map((r) => Number(r.value));
+  const grupos = new Map<string, { v: number; n: number }>();
+  const ordem: string[] = [];
+  for (const v of vals) { const k = String(v); if (!grupos.has(k)) { grupos.set(k, { v, n: 0 }); ordem.push(k); } grupos.get(k)!.n++; }
+  const resumo = ordem.map((k) => { const g = grupos.get(k)!; return `${g.n} × ${formatar(g.v)}`; }).join(" + ");
+  const total = vals.length;
+  const sNome = total === 1 ? "série" : "séries";
+  const texto = `${item.emoji ?? "🏋️"} ${item.label}\n${resumo} · ${total} ${sNome} hoje`;
+  if (cq.message) {
+    await tg.editar(env, chatId, cq.message.message_id, texto, tecladoSet(item, reps));
   }
 }
 
@@ -586,12 +663,33 @@ async function textoRegistro(
     return `💧 +${alvos[0].valor} ml · hoje ${total} / ${alvo} ml (${pct}%)${sufixo}`;
   }
 
-  const cabeca = `✅ ${item.emoji ?? "•"} ${item.label}: ${partes.join(" + ")}${sufixo}`;
+  if (item.log_mode === "set" && !item.filhos.length) {
+    const p = partesLocais(agoraSeg(), env.TIMEZONE);
+    const eventos = await env.DB.prepare(
+      `select value from event where habit_id=? and local_date=? and deleted_at is null order by rowid asc`
+    ).bind(item.id, p.data).all<{ value: number }>();
+    const vals = eventos.results.map((r) => Number(r.value));
+    const grupos = new Map<string, { v: number; n: number }>();
+    const ordem: string[] = [];
+    for (const v of vals) { const k = String(v); if (!grupos.has(k)) { grupos.set(k, { v, n: 0 }); ordem.push(k); } grupos.get(k)!.n++; }
+    const resumo = ordem.map((k) => { const g = grupos.get(k)!; return `${g.n} × ${formatar(g.v)}`; }).join(" + ");
+    const total = vals.length;
+    const sNome = total === 1 ? "série" : "séries";
+    let cabeca = `✅ ${item.emoji ?? "🏋️"} ${item.label}: série de ${formatar(alvos[0].valor)} ${item.unit}${sufixo}`;
+    cabeca += `\nHoje: ${resumo} · ${total} ${sNome}`;
+    const linha = (await habitos.progresso(env, data)).find((l) => l.item.id === item.id);
+    if (linha?.meta?.modo === "days") {
+      cabeca += `\nSemana: ${formatar(linha.meta_feita)} de ${formatar(linha.meta.valor)} dias`;
+    }
+    return cabeca;
+  }
+
+  const cabeca = `✅ ${item.emoji ?? "📌"} ${item.label}: ${partes.join(" + ")}${sufixo}`;
   const linha = (await habitos.progresso(env, data)).find((l) => l.item.id === item.id);
   if (!linha) return cabeca;
 
   if (linha.meta?.modo === "sessions" || linha.meta?.modo === "days") {
-    const unidade = linha.meta.modo === "sessions" ? "sessões" : "vezes";
+    const unidade = linha.meta.modo === "sessions" ? "sessões" : "dias";
     return `${cabeca}\nEsta semana: ${formatar(linha.meta_feita)} de ${formatar(
       linha.meta.valor
     )} ${unidade}`;

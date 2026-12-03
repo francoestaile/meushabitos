@@ -235,7 +235,7 @@ export function texto(stats: Stats, dias: number): string {
     const emoji = h.emoji ?? "•";
 
     if (h.meta?.modo === "sessions" || h.meta?.modo === "days") {
-      const unidade = h.meta.modo === "sessions" ? "sessões" : "vezes";
+      const unidade = h.meta.modo === "sessions" ? "sessões" : "dias";
       const totalTxt =
         h.meta.modo === "sessions"
           ? ` · ${h.sessoes} em ${dias} dias`

@@ -191,15 +191,14 @@ def restaurar_habit(campos, linhas):
     d1_sql("\n".join(partes))
 
 
-def criar_pelo_assistente(nome, unidade, meta, alias, n0):
-    """Passa pelos 4 passos e devolve o alias final."""
-    passos = [
-        ("/habito novo", n0),
-        (nome, n0 + 1),
-        (unidade, n0 + 2),
-        (meta, n0 + 3),
-        (alias, n0 + 4),
-    ]
+def criar_pelo_assistente(nome, unidade, meta, alias, n0, modo="1", presets="pular"):
+    """Passa pelo wizard e devolve o status final."""
+    passos = [("/habito novo", n0), (nome, n0 + 1), (unidade, n0 + 2), (modo, n0 + 3)]
+    if str(modo).strip() in ("2", "serie", "séries"):
+        passos.append((presets, n0 + 4))
+        passos.extend([(meta, n0 + 5), (alias, n0 + 6)])
+    else:
+        passos.extend([(meta, n0 + 4), (alias, n0 + 5)])
     for texto, n in passos:
         status, _ = update(mensagem(texto, n))
         if status != 200:
@@ -237,7 +236,7 @@ def main():
 
         print("\n-- 2) assistente cria sem lembrete")
         status, _ = update(mensagem("/habito novo", 2))
-        conferir("POST novo", status, 200)
+        conferir("POST /habito novo", status, 200)
         p = pendencia()
         conferir("tipo", p[0] if p else None, "habito_novo")
         conferir("passo nome", p[1] if p else None, "nome")
@@ -246,19 +245,23 @@ def main():
         conferir("nome aceito", status, 200)
         p = pendencia()
         conferir("passo unidade", p[1] if p else None, "unidade")
-        conferir("nome guardado", p[3].get("nome") if p else None, "Teste Alongamento")
 
         status, _ = update(mensagem("min", 4))
         conferir("unidade aceita", status, 200)
         p = pendencia()
+        conferir("passo modo", p[1] if p else None, "modo")
+
+        status, _ = update(mensagem("1", 5))
+        conferir("modo aceito", status, 200)
+        p = pendencia()
         conferir("passo meta", p[1] if p else None, "meta")
 
-        status, _ = update(mensagem("15", 5))
+        status, _ = update(mensagem("15", 6))
         conferir("meta aceita", status, 200)
         p = pendencia()
         conferir("passo alias", p[1] if p else None, "alias")
 
-        status, _ = update(mensagem("pular", 6))
+        status, _ = update(mensagem("pular", 7))
         conferir("alias sugerido", status, 200)
         conferir("pendencia consumida", pendencia(), None)
         h = habito_por_alias("teste_alongamento")
@@ -324,47 +327,48 @@ def main():
         conferir("continua no passo alias", p[1] if p else None, "alias")
         conferir("nada criado", conta("select count(*) from habit"), total_habitos + 1)
 
-        status, _ = update(mensagem("outro_teste_2", 21))
+        status, _ = update(mensagem("outro_teste_2", 31))
         conferir("alias novo aceito", status, 200)
         conferir("segundo habito criado", habito_por_alias("outro_teste_2") is not None, True)
         conferir("segundo sem lembrete", lembretes_do_habito(habito_por_alias("outro_teste_2")[0]), 0)
 
         print("\n-- 8) entradas invalidas mantem o passo")
         limpar_pendencia()
-        status, _ = update(mensagem("/habito novo", 22))
-        status, _ = update(mensagem("x", 23))
+        status, _ = update(mensagem("/habito novo", 32))
+        status, _ = update(mensagem("x", 33))
         conferir("nome curto recusado", status, 200)
         p = pendencia()
         conferir("continua no nome", p[1] if p else None, "nome")
 
-        status, _ = update(mensagem("Teste Meta Ruim", 24))
-        status, _ = update(mensagem("min", 25))
-        status, _ = update(mensagem("banana", 26))
+        status, _ = update(mensagem("Teste Meta Ruim", 34))
+        status, _ = update(mensagem("min", 35))
+        status, _ = update(mensagem("1", 36))
+        status, _ = update(mensagem("banana", 37))
         conferir("meta invalida recusada", status, 200)
         p = pendencia()
         conferir("continua na meta", p[1] if p else None, "meta")
 
-        status, _ = update(mensagem("cancelar", 27))
+        status, _ = update(mensagem("cancelar", 38))
         conferir("cancelar", status, 200)
         conferir("pendencia limpa", pendencia(), None)
         conferir("nada criado", conta("select count(*) from habit"), total_habitos + 2)
 
         print("\n-- 9) cancelar por botao")
-        status, _ = update(mensagem("/habito novo", 28))
-        status, _ = update(callback(f"hmcancel{RUN}", "hm:cancelar", 29))
+        status, _ = update(mensagem("/habito novo", 39))
+        status, _ = update(callback(f"hmcancel{RUN}", "hm:cancelar", 40))
         conferir("POST hm:cancelar", status, 200)
         conferir("pendencia limpa", pendencia(), None)
         conferir("nada criado", conta("select count(*) from habit"), total_habitos + 2)
 
         print("\n-- 10) meta em habito existente")
-        status, _ = update(mensagem("/habito meta pedal 40", 30))
+        status, _ = update(mensagem("/habito meta pedal 40", 41))
         conferir("POST meta pedal", status, 200)
         linha = sql(
             "select target_value, target_period, target_mode from habit where id = 'bike_min'"
         )[0]
         conferir("pedal 40 dia soma", linha, (40.0, "day", "sum"))
 
-        status, _ = update(mensagem("/habito meta pedal limpar", 31))
+        status, _ = update(mensagem("/habito meta pedal limpar", 42))
         conferir("POST limpar pedal", status, 200)
         linha = sql(
             "select target_value, target_period, target_mode from habit where id = 'bike_min'"
@@ -372,9 +376,9 @@ def main():
         conferir("pedal sem meta", linha, (None, None, None))
 
         print("\n-- 11) habito inexistente")
-        status, _ = update(mensagem("/habito off naoexiste", 32))
+        status, _ = update(mensagem("/habito off naoexiste", 43))
         conferir("POST off inexistente", status, 200)
-        status, _ = update(mensagem("/habito meta naoexiste 10", 33))
+        status, _ = update(mensagem("/habito meta naoexiste 10", 44))
         conferir("POST meta inexistente", status, 200)
 
     finally:

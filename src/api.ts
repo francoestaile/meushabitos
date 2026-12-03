@@ -219,6 +219,8 @@ interface CorpoHabito {
   target_value?: unknown;
   target_period?: unknown;
   target_mode?: unknown;
+  log_mode?: unknown;
+  rep_presets?: unknown;
 }
 
 async function aliasExiste(env: Env, alias: string): Promise<boolean> {
@@ -285,6 +287,8 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
     typeof corpo.emoji === "string" && corpo.emoji.trim()
       ? corpo.emoji.trim().slice(0, 8)
       : null;
+  const logMode = habitos.normalizarLogMode(corpo.log_mode);
+  const repPresets = habitos.normalizarRepPresets(corpo.rep_presets);
 
   try {
     const item = await habitos.criar(env, {
@@ -296,6 +300,8 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
       targetValue: alvo,
       targetPeriod: alvo === null ? null : periodo,
       targetMode: alvo === null ? null : modo,
+      logMode,
+      repPresets,
     });
     return json({ ok: true, habito: item }, 201);
   } catch (e) {
@@ -311,6 +317,8 @@ interface CorpoHabitoPatch {
   unit?: unknown;
   emoji?: unknown;
   default_value?: unknown;
+  log_mode?: unknown;
+  rep_presets?: unknown;
 }
 
 async function alterarHabito(
@@ -334,13 +342,15 @@ async function alterarHabito(
   const mexeuUnit = typeof corpo.unit === "string";
   const mexeuEmoji = Object.prototype.hasOwnProperty.call(corpo, "emoji");
   const mexeuDefault = Object.prototype.hasOwnProperty.call(corpo, "default_value");
+  const mexeuLogMode = Object.prototype.hasOwnProperty.call(corpo, "log_mode");
+  const mexeuRepPresets = Object.prototype.hasOwnProperty.call(corpo, "rep_presets");
 
-  if (!mexeuAtivo && !mexeuMeta && !mexeuLabel && !mexeuUnit && !mexeuEmoji && !mexeuDefault) {
+  if (!mexeuAtivo && !mexeuMeta && !mexeuLabel && !mexeuUnit && !mexeuEmoji && !mexeuDefault && !mexeuLogMode && !mexeuRepPresets) {
     return json({ erro: "nenhum campo para atualizar" }, 400);
   }
 
   try {
-    if (mexeuLabel || mexeuUnit || mexeuEmoji || mexeuDefault) {
+    if (mexeuLabel || mexeuUnit || mexeuEmoji || mexeuDefault || mexeuLogMode || mexeuRepPresets) {
       const label = mexeuLabel ? String(corpo.label).trim() : antes.label;
       const unit = mexeuUnit ? String(corpo.unit).trim() : antes.unit;
       if (label.length < 2 || label.length > 40) {
@@ -368,10 +378,17 @@ async function alterarHabito(
           valorPadrao = v;
         }
       }
+      const logMode = mexeuLogMode ? habitos.normalizarLogMode(corpo.log_mode) : antes.log_mode;
+      const repPresets = mexeuRepPresets
+        ? habitos.normalizarRepPresets(corpo.rep_presets)
+        : antes.rep_presets;
+      if (logMode === "set" && antes.parent_id) {
+        return json({ erro: "modo por série não pode ser usado em componente de par" }, 400);
+      }
       await env.DB.prepare(
-        "update habit set label = ?, unit = ?, emoji = ?, default_value = ? where id = ?"
+        "update habit set label = ?, unit = ?, emoji = ?, default_value = ?, log_mode = ?, rep_presets = ? where id = ?"
       )
-        .bind(label, unit, emoji, valorPadrao, id)
+        .bind(label, unit, emoji, valorPadrao, logMode, JSON.stringify(repPresets), id)
         .run();
     }
 

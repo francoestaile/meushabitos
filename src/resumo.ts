@@ -106,7 +106,7 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
       .map((v) => `${numero(v.semana)} ${v.unit}`);
 
     if (linha.meta?.modo === "sessions" || linha.meta?.modo === "days") {
-      const unidade = linha.meta.modo === "sessions" ? "sessões" : "vezes";
+      const unidade = linha.meta.modo === "sessions" ? "sessões" : "dias";
       let texto = `${emoji} ${item.label}: ${numero(linha.meta_feita)} de ${numero(
         linha.meta.valor
       )} ${unidade} esta semana`;

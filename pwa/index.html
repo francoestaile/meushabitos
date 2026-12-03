@@ -105,6 +105,17 @@
               <input name="default_value" type="number" min="0" step="any" inputmode="decimal" placeholder="20" />
             </label>
             <label class="campo compacto">
+              <span>Modo de registro</span>
+              <select name="log_mode">
+                <option value="value">Valor normal</option>
+                <option value="set">Por série (cada toque = 1 série)</option>
+              </select>
+            </label>
+            <label class="campo compacto" id="campo-rep-presets">
+              <span>Botões de repetição (por série)</span>
+              <input name="rep_presets" placeholder="10, 12, 15, 20" />
+            </label>
+            <label class="campo compacto">
               <span>Tipo de meta</span>
               <select name="meta_tipo">
                 <option value="days">Vezes por semana</option>
@@ -126,7 +137,7 @@
               <button class="botao" type="submit" id="btn-salvar-habito">Criar hábito</button>
               <button class="botao-fantasma" type="button" id="cancelar-edicao-habito" hidden>Cancelar</button>
             </div>
-            <p class="suave dica">Cada dia registrado conta 1 vez na meta semanal. O apelido dos comandos é gerado do nome.</p>
+            <p class="suave dica">Por série: cada toque registra 1 série com as repetições escolhidas; meta "Vezes por semana" conta dias com pelo menos 1 série. O apelido dos comandos é gerado do nome.</p>
           </form>
 
           <h2 class="titulo-secao">Lembretes</h2>

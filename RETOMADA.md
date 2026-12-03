@@ -204,6 +204,21 @@ da conversa.
   Sem migração. Contagens produção antes/depois v8: `event 55, checkin 20,
   reminder_log 13, reminder 13, habit 8, checkin_message 18, pending_input 0`.
 
+## Atualização 03/12/2026 — hábito por série (log_mode)
+
+- Migração `0005_log_mode.sql`: `log_mode` (`value|set`) e `rep_presets` JSON em `habit`.
+  Bookmark antes da migração remota: `0000007c-00000000-00005136-70d796f37b1335139fae268fb26490ca`.
+- Modo por série: cada toque = 1 evento/série com `value=repetições`; agrupamento de exibição
+  (`3 × 20 + 1 × 15 · 4 séries`); meta `days/week` conta dia com >=1 série.
+- Halteres corrigido: `set`, `repetições`, default 20, presets `[10,12,15,20]`, meta 3 dias/semana.
+- PWA: botões de repetição configuráveis, último usado destacado, input outro; Ajustes/criação
+  com modo e presets. Telegram: `/halteres 20`, `/halteres` mostra botões, `/desfazer` apaga última série.
+- Deploy v9 inicial `9266e76f` teve **JS quebrado** em `pwa/app.js` (chave `}` extra em `cartao()`,
+  `SyntaxError: Illegal return statement`) — tela em branco. Rollback para v8 `59ea9cbd` feito.
+  Fix publicado em `0baf9ee7` (v9 corrigido). Contagens antes/depois do fix: ver registro do deploy.
+- **Aprendizado:** antes de publicar, rodar `node --check` em todos os `pwa/*.js` e smoke render
+  (carregar `app.js` em Node com DOM mockado e renderizar card valor + por série).
+
 ---
 
 ## 1. Estado agora
@@ -212,10 +227,10 @@ da conversa.
 |---|---|
 | Pasta | `C:\Users\Robert Francoestaile\Documents\habitos-cloud` |
 | URL | <https://habitos.francoestaile.workers.dev> |
-| Worker | código novo publicado (stats/heatmap, CSV, gestão PWA, nota) |
+| Worker | código novo publicado (set mode, Silkscreen, pixel snow, stats/CSV) |
 | Cron | **ligado**: `*/10 * * * *` UTC = lembretes 09:00–20:50 + resumo de domingo |
 | D1 | banco `habitos`, id `2c03bc48-d609-498b-b488-2cb1f6cfb28e` |
-| Migrações | `0001`, `0002`, `0003`, `0004` aplicadas no local e no remoto |
+| Migrações | `0001`–`0005` aplicadas no local e no remoto |
 | Deploy | `e44c28d2-7d94-49fe-b192-808185e4dd39` |
 | Git | branch `main`, alterações desta fase prontas para commit |
 

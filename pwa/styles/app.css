@@ -308,6 +308,8 @@ code {
 
 .botao:hover { background: var(--cor-madeira-clara); }
 .botao:active { box-shadow: none; transform: translate(2px, 2px); }
+.botao-ultimo { background: var(--cor-ocre); color: var(--cor-botao-texto); }
+.botao-ultimo:hover { background: #c8923d; }
 
 .botao-fantasma {
   background: var(--cor-pergaminho-mancha);
