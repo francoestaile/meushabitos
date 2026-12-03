@@ -190,6 +190,20 @@ da conversa.
   `reminder_log 8`, `reminder 13`, `habit 8`, `checkin_message 13`,
   `pending_input 0` (iguais). Deploy `d94cfba6`.
 
+## Atualização 03/12/2026 — Silkscreen, números legíveis, data
+
+- Título `Hoje` usa **Silkscreen** 26px, 400, sem suavização, self-hosted em
+  `pwa/assets/fonts/` (woff2 400/700) com licença OFL em
+  `pwa/assets/fonts/OFL-silkscreen.txt`; Google Fonts removido (offline).
+- Regra de fonte: pixel só em títulos, nomes de hábitos, abas e decoração.
+  Botões/textos com número usam fonte do sistema com tabular-nums (`.botao`,
+  `.botao-fantasma`, `.selo`, `.stat-valor`, `.aviso`, `.semana-topo`, `.legenda`).
+- Data do topo corrigida para minúscula pt-BR (`quarta-feira, 02/12`), sem
+  `text-transform: capitalize`.
+- Deploys: `49dce259` (v7, contraste snow/topo) e `59ea9cbd` (v8, esta mudança).
+  Sem migração. Contagens produção antes/depois v8: `event 55, checkin 20,
+  reminder_log 13, reminder 13, habit 8, checkin_message 18, pending_input 0`.
+
 ---
 
 ## 1. Estado agora

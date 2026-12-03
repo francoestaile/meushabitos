@@ -82,12 +82,13 @@ function hora(epoch) {
 
 function dataLonga(iso) {
   try {
-    return new Intl.DateTimeFormat("pt-BR", {
+    const s = new Intl.DateTimeFormat("pt-BR", {
       timeZone: estado.tz,
       weekday: "long",
       day: "2-digit",
       month: "2-digit",
     }).format(new Date(`${iso}T12:00:00Z`));
+    return s.charAt(0).toLowerCase() + s.slice(1);
   } catch {
     return iso;
   }
@@ -1081,27 +1082,42 @@ function iniciarPixelSnow() {
     window.addEventListener("load", iniciarPixelSnow, { once: true });
     return;
   }
+  const params = new URLSearchParams(location.search);
+  const modo = params.get("snow");
+  if (modo === "off") {
+    el.dataset.ok = "off";
+    return;
+  }
+  const debug = modo === "debug";
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   el.dataset.ok = "1";
-  window.initPixelSnow(el, {
-    color: "#FFF6DF",
+  const ctl = window.initPixelSnow(el, {
+    color: "#8C6240",
     variant: "square",
-    density: 0.12,
-    speed: 0.42,
+    density: debug ? 0.2 : 0.14,
+    speed: debug ? 0.55 : 0.4,
     wind: 0.04,
     sway: 0.18,
-    flakeSize: 0.7,
+    flakeSize: 0.75,
     pixelSize: 4,
-    depth: 0.45,
-    brightness: 0.72,
-    glow: 0.1,
-    twinkle: 0.08,
+    depth: 0.4,
+    brightness: debug ? 1 : 0.9,
+    glow: 0.08,
+    twinkle: 0.06,
     accumulate: false,
     mouseInteraction: false,
     intro: true,
     fade: 0.06,
-    opacity: 0.22,
+    opacity: debug ? 0.62 : 0.42,
     lightMode: true,
   });
+  if (debug) {
+    const ativo = !!ctl;
+    const motivo = !ativo ? (reduce ? "prefers-reduced-motion" : "webgl2-indisponivel") : "ok";
+    const n = ctl?.count?.() ?? 0;
+    setTimeout(() => aviso(`snow ${motivo} · flocos ${n}`, ativo ? "ok" : "erro"), 600);
+    console.info("[pixel-snow]", { ativo, motivo, flocos: n, reduce });
+  }
 }
 
 (async function iniciar() {

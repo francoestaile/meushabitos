@@ -248,14 +248,14 @@ void main() {
 
   window.initPixelSnow = function initPixelSnow(container, opts = {}) {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    if (reduce) return () => {};
+    if (reduce) return null;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'pixel-snow-canvas';
     canvas.setAttribute('aria-hidden', 'true');
     container.appendChild(canvas);
     const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
-    if (!gl) { canvas.remove(); return () => {}; }
+    if (!gl) { canvas.remove(); return null; }
 
     const s = {
       color: String(opts.color ?? '#FFF6DF'),
@@ -287,7 +287,7 @@ void main() {
       up: link(gl, QUAD_VERTEX, UP, ['aPosition']),
       composite: link(gl, QUAD_VERTEX, COMPOSITE, ['aPosition'])
     };
-    if (Object.values(programs).some(e => !e)) { canvas.remove(); return () => {}; }
+    if (Object.values(programs).some(e => !e)) { canvas.remove(); return null; }
 
     const atlas = buildAtlas();
     const atlasTexture = gl.createTexture();
@@ -490,7 +490,7 @@ void main() {
     document.addEventListener('visibilitychange', onVisibility);
     resize();
 
-    return () => {
+    const destroy = () => {
       cancelAnimationFrame(raf); ro.disconnect(); io.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       for (const t of [snow,...down,...up]) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.framebuffer); }
@@ -501,5 +501,8 @@ void main() {
       if (!canvas.isConnected) gl.getExtension('WEBGL_lose_context')?.loseContext();
       canvas.remove();
     };
+    destroy.count = () => flakes.length;
+    destroy.active = true;
+    return destroy;
   };
 })();

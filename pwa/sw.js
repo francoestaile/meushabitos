@@ -7,7 +7,7 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v6";
+const CACHE = "habitos-v8";
 const CASCA = [
   "/",
   "/index.html",
@@ -19,6 +19,8 @@ const CASCA = [
   "/manifest.webmanifest",
   "/assets/favicon.png",
   "/assets/icone_192.png",
+  "/assets/fonts/silkscreen-400.woff2",
+  "/assets/fonts/silkscreen-700.woff2",
 ];
 
 self.addEventListener("install", (evento) => {
