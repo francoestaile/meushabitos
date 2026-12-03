@@ -219,6 +219,14 @@ da conversa.
 - **Aprendizado:** antes de publicar, rodar `node --check` em todos os `pwa/*.js` e smoke render
   (carregar `app.js` em Node com DOM mockado e renderizar card valor + por série).
 
+## Atualização 03/12/2026 — paletas + sólidos (v10)
+
+- Seletor de paleta discreto no topo (Original/Sky/Blush), persistido em `localStorage` (`habitos_tema`); pixel snow acompanha tema.
+- Sky/Blush: degradê da paleta só no papel de parede; cartões/blocos/botões 100% sólidos, sem `rgba`/`opacity`/`backdrop-filter` por cima. Botões primários sólidos: Sky `#2A5CE6` + texto `#FFFFFF`, Blush `#4250D8` + texto `#FFFFFF`.
+- Hábito 100%: sem borda/seleção verde no card; só barra verde + marca discreta (estrela) no canto interno.
+- Datalist de unidade inclui `unidade`.
+- Deploy `0656c4c4` (habitos-v10). Contagens produção antes/depois: `event 75, checkin 31, reminder_log 25, reminder 13, habit 9, checkin_message 29, pending_input 0` (iguais).
+
 ---
 
 ## 1. Estado agora

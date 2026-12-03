@@ -402,6 +402,7 @@ function cartao(linha) {
       <button type="button" class="nota-toggle" data-nota-toggle="${esc(item.id)}" aria-expanded="false">▸ nota</button>
       <input class="nota-input" data-nota="${esc(item.id)}" type="text" maxlength="500" placeholder="Título / nota (opcional)" hidden />
     </div>
+    ${linha.bateu ? '<img class="pixel feito-marca" src="/assets/icone_estrela.png" alt="Concluído" width="22" height="22" />' : ""}
   </article>`;
 }
 
@@ -1125,24 +1126,57 @@ $("#lembretes").addEventListener("submit", (ev) => {
 // Inicio
 // ---------------------------------------------------------------------------
 
-function iniciarPixelSnow() {
-  const el = document.getElementById("pixel-snow");
-  if (!el || el.dataset.ok) return;
-  if (!window.initPixelSnow) {
-    window.addEventListener("load", iniciarPixelSnow, { once: true });
-    return;
+const TEMAS = ["original", "sky", "blush"];
+const TEMA_KEY = "habitos_tema";
+
+function temaAtual() {
+  const t = localStorage.getItem(TEMA_KEY);
+  return TEMAS.includes(t) ? t : "original";
+}
+
+function corNeveDoTema(tema) {
+  if (tema === "sky") return "#8EAAF0";
+  if (tema === "blush") return "#FDA5F0";
+  return "#8C6240";
+}
+
+function aplicarTema(tema, opts = {}) {
+  const t = TEMAS.includes(tema) ? tema : "original";
+  document.documentElement.dataset.theme = t;
+  if (opts.persist !== false) localStorage.setItem(TEMA_KEY, t);
+  const btn = document.getElementById("tema");
+  if (btn) {
+    const nomes = { original: "Original", sky: "Sky", blush: "Blush" };
+    btn.title = `Paleta: ${nomes[t]} (clique para trocar)`;
+    btn.setAttribute("aria-label", `Paleta: ${nomes[t]}. Clique para trocar.`);
   }
+  if (opts.reiniciarSnow) iniciarPixelSnow({ force: true });
+}
+
+function ciclarTema() {
+  const atual = temaAtual();
+  const i = TEMAS.indexOf(atual);
+  const prox = TEMAS[(i + 1) % TEMAS.length];
+  aplicarTema(prox, { reiniciarSnow: true });
+}
+
+function iniciarPixelSnow(opts = {}) {
+  const el = document.getElementById("pixel-snow");
+  if (!el) return;
   const params = new URLSearchParams(location.search);
   const modo = params.get("snow");
-  if (modo === "off") {
-    el.dataset.ok = "off";
+  if (modo === "off") { el.innerHTML = ""; el.dataset.ok = "off"; return; }
+  if (el.dataset.ok === "1" && !opts.force) return;
+  if (!window.initPixelSnow) {
+    window.addEventListener("load", () => iniciarPixelSnow(opts), { once: true });
     return;
   }
+  if (opts.force) { el.innerHTML = ""; delete el.dataset.ok; }
   const debug = modo === "debug";
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   el.dataset.ok = "1";
   const ctl = window.initPixelSnow(el, {
-    color: "#8C6240",
+    color: corNeveDoTema(temaAtual()),
     variant: "square",
     density: debug ? 0.2 : 0.14,
     speed: debug ? 0.55 : 0.4,
@@ -1156,7 +1190,7 @@ function iniciarPixelSnow() {
     twinkle: 0.06,
     accumulate: false,
     mouseInteraction: false,
-    intro: true,
+    intro: !opts.force,
     fade: 0.06,
     opacity: debug ? 0.62 : 0.42,
     lightMode: true,
@@ -1171,6 +1205,9 @@ function iniciarPixelSnow() {
 }
 
 (async function iniciar() {
+  aplicarTema(temaAtual(), { persist: false });
+  const temaBtn = document.getElementById("tema");
+  if (temaBtn) temaBtn.addEventListener("click", ciclarTema);
   iniciarPixelSnow();
   try {
     await api("/api/me");

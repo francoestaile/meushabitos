@@ -7,7 +7,7 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v9";
+const CACHE = "habitos-v10";
 const CASCA = [
   "/",
   "/index.html",
@@ -72,4 +72,5 @@ self.addEventListener("fetch", (evento) => {
     })
   );
 });
+
 
