@@ -24,10 +24,24 @@ const MAX_NOTA = 500;
 const MAX_CHAVE = 120;
 
 /**
- * Habitos que fazem parte do comportamento fixo do app: Agua e Corrida.
- * Nao podem ser desativados nem excluidos (a UI tambem esconde as acoes).
+ * Habitos que fazem parte do comportamento fixo do app: Agua, Corrida e
+ * Controle de peso. Nao podem ser desativados nem excluidos.
  */
 export const HABITOS_FIXOS = new Set(["water", "run_min"]);
+
+export function ehHabitoFixo(h: {
+  id: string;
+  alias?: string | null;
+  kind?: string | null;
+  medida?: boolean;
+}): boolean {
+  return (
+    HABITOS_FIXOS.has(h.id) ||
+    h.kind === "medida" ||
+    h.medida === true ||
+    h.alias === "peso"
+  );
+}
 
 export async function api(req: Request, env: Env): Promise<Response> {
   const partes = new URL(req.url).pathname.split("/").filter(Boolean);
@@ -117,9 +131,11 @@ export async function api(req: Request, env: Env): Promise<Response> {
 }
 
 async function autorizado(req: Request, env: Env): Promise<boolean> {
+  if (env.LOCAL_DEV_OPEN && !env.APP_TOKEN) return true;
+
   const cabecalho = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(.+)$/i.exec(cabecalho);
-  if (m && (await iguaisSeguro(m[1], env.APP_TOKEN))) return true;
+  if (m && env.APP_TOKEN && (await iguaisSeguro(m[1], env.APP_TOKEN))) return true;
 
   const valor = sessao.lerCookie(req);
   if (!valor) return false;
@@ -127,13 +143,15 @@ async function autorizado(req: Request, env: Env): Promise<boolean> {
 }
 
 function seguro(req: Request): boolean {
+  const forwarded = req.headers.get("x-forwarded-proto");
+  if (forwarded) return forwarded.split(",")[0].trim() === "https";
   return new URL(req.url).protocol === "https:";
 }
 
 async function entrar(req: Request, env: Env): Promise<Response> {
   let corpo: { token?: unknown };
   try {
-    corpo = await req.json<{ token?: unknown }>();
+    corpo = (await req.json()) as { token?: unknown };
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -253,7 +271,7 @@ async function aliasExiste(env: Env, alias: string): Promise<boolean> {
 async function criarHabito(req: Request, env: Env): Promise<Response> {
   let corpo: CorpoHabito;
   try {
-    corpo = await req.json<CorpoHabito>();
+    corpo = (await req.json()) as CorpoHabito;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -349,7 +367,7 @@ async function alterarHabito(
 ): Promise<Response> {
   let corpo: CorpoHabitoPatch;
   try {
-    corpo = await req.json<CorpoHabitoPatch>();
+    corpo = (await req.json()) as CorpoHabitoPatch;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -358,7 +376,7 @@ async function alterarHabito(
   if (!antes) return json({ erro: "habito inexistente" }, 404);
 
   const mexeuAtivo = typeof corpo.active === "boolean";
-  if (HABITOS_FIXOS.has(id) && mexeuAtivo && corpo.active === false) {
+  if (ehHabitoFixo(antes) && mexeuAtivo && corpo.active === false) {
     return json(
       { erro: "Este hábito é fixo no app e não pode ser desativado." },
       409
@@ -474,12 +492,18 @@ async function alterarHabito(
 
 async function excluirHabito(env: Env, id: string): Promise<Response> {
   const row = await env.DB.prepare(
-    "select id, label, parent_id from habit where id = ?"
+    "select id, label, alias, parent_id, kind from habit where id = ?"
   )
     .bind(id)
-    .first<{ id: string; label: string; parent_id: string | null }>();
+    .first<{
+      id: string;
+      label: string;
+      alias: string | null;
+      parent_id: string | null;
+      kind: string | null;
+    }>();
   if (!row) return json({ erro: "habito inexistente" }, 404);
-  if (HABITOS_FIXOS.has(id)) {
+  if (ehHabitoFixo(row)) {
     return json(
       { erro: "Este hábito é fixo no app e não pode ser excluído." },
       409
@@ -558,7 +582,7 @@ async function alterarLembretes(
 ): Promise<Response> {
   let corpo: CorpoLembrete;
   try {
-    corpo = await req.json<CorpoLembrete>();
+    corpo = (await req.json()) as CorpoLembrete;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -616,7 +640,7 @@ async function verTreino(env: Env, id: string): Promise<Response> {
 async function criarTreino(req: Request, env: Env): Promise<Response> {
   let corpo: treinos.EntradaTreino;
   try {
-    corpo = await req.json<treinos.EntradaTreino>();
+    corpo = (await req.json()) as treinos.EntradaTreino;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -724,12 +748,18 @@ interface CorpoPeso {
 async function configurarPeso(req: Request, env: Env): Promise<Response> {
   let corpo: CorpoPeso;
   try {
-    corpo = await req.json<CorpoPeso>();
+    corpo = (await req.json()) as CorpoPeso;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
 
   const ativo = typeof corpo.ativo === "boolean" ? corpo.ativo : undefined;
+  if (ativo === false) {
+    return json(
+      { erro: "O controle de peso é fixo no app e não pode ser desativado." },
+      409
+    );
+  }
   const lembrete = typeof corpo.lembrete === "boolean" ? corpo.lembrete : undefined;
 
   let dia: number | null | undefined;
@@ -772,7 +802,7 @@ async function configurarPeso(req: Request, env: Env): Promise<Response> {
       limit 1`
   ).first<{ id: string }>();
 
-  if (!hab && ativo !== false) {
+  if (!hab) {
     let alias = "peso";
     for (let i = 2; i <= 5; i++) {
       const ocupado = await env.DB.prepare("select id from habit where alias = ?")
@@ -911,7 +941,7 @@ interface CorpoEvento {
 async function criarEvento(req: Request, env: Env): Promise<Response> {
   let corpo: CorpoEvento;
   try {
-    corpo = await req.json<CorpoEvento>();
+    corpo = (await req.json()) as CorpoEvento;
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -1005,7 +1035,7 @@ async function criarEvento(req: Request, env: Env): Promise<Response> {
 async function dispararScheduler(req: Request, env: Env): Promise<Response> {
   let corpo: { slot?: unknown; date?: unknown; dry_run?: unknown } = {};
   try {
-    corpo = await req.json<{ slot?: unknown; date?: unknown; dry_run?: unknown }>();
+    corpo = (await req.json()) as { slot?: unknown; date?: unknown; dry_run?: unknown };
   } catch {
     // Corpo vazio e valido: dispara o slot da hora atual.
   }
@@ -1038,7 +1068,7 @@ async function alterarEvento(
 ): Promise<Response> {
   let corpo: { deleted?: unknown; value?: unknown };
   try {
-    corpo = await req.json<{ deleted?: unknown; value?: unknown }>();
+    corpo = (await req.json()) as { deleted?: unknown; value?: unknown };
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -1077,7 +1107,7 @@ async function alterarSessao(
 ): Promise<Response> {
   let corpo: { deleted?: unknown };
   try {
-    corpo = await req.json<{ deleted?: unknown }>();
+    corpo = (await req.json()) as { deleted?: unknown };
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
@@ -1122,7 +1152,7 @@ async function verSemana(req: Request, env: Env): Promise<Response> {
 async function dispararResumo(req: Request, env: Env): Promise<Response> {
   let corpo: { date?: unknown; dry_run?: unknown } = {};
   try {
-    corpo = await req.json<{ date?: unknown; dry_run?: unknown }>();
+    corpo = (await req.json()) as { date?: unknown; dry_run?: unknown };
   } catch {
     // corpo vazio: usa hoje
   }

@@ -4,24 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "tsx server.ts",
+    "build": "tsc --noEmit",
+    "start": "tsx server.ts",
     "assets": "python tools/gerar_assets.py",
     "import:csv": "python tools/importar_csv.py",
-    "verificar": "python tools/verificar.py",
-    "db:migrate:local": "wrangler d1 migrations apply habitos --local",
-    "db:migrate:remote": "wrangler d1 migrations apply habitos --remote",
-    "db:import:local": "wrangler d1 execute habitos --local --file build/import.sql",
-    "db:import:remote": "wrangler d1 execute habitos --remote --file build/import.sql",
-    "db:shell:local": "wrangler d1 execute habitos --local --command \"select local_date, habit_id, value from event order by occurred_at\""
+    "verificar": "python tools/verificar.py"
+  },
+  "dependencies": {
+    "tsx": "^4.19.2"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261129.1",
-    "typescript": "^5.7.0",
-    "wrangler": "^4.170.0"
-  },
-  "allowScripts": {
-    "esbuild@0.28.2": true,
-    "workerd@1.20261129.1": true
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
   }
 }

@@ -1,61 +1,122 @@
-// ... existing code (outras variáveis se houver) ...
+/*
+ * theme.css - fontes self-hosted (Inter + Geist Mono) e tokens tonais.
+ *
+ * Interface única e limpa (Claro e Escuro), sem skins legadas.
+ */
 
-/* --- TEMA NOVO: LIMPO (Substitui Skin Pixel/Clássica) --- */
-:root {
-  /* Fundos limpos - Tema Claro */
-  --bg-primary: #E4E9EE;
-  --bg-secondary: #F2F5F8;
-  
-  /* Acento definido */
-  --accent-color: #8A5A33;
-  
-  /* Fundo do rodapé (sem faixa marrom) */
-  --footer-bg: var(--bg-primary);
-
-  /* Elementos de interface limpa */
-  --border-color: #cbd5e0; 
-  --text-main: #131A22;
-  --text-muted: #64748b;
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/inter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/inter-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/geist-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Tema Escuro (já deve existir, ajustando para não sobreescrever se tiver definidas abaixo) */
-[data-theme="dark"] {
-  --bg-primary: #131A22;
-  --bg-secondary: #1A242E;
-  --text-main: #F2F5F8; /* Converte o texto branco para o tom claro do fundo escuro */
-  --accent-color: #8A5A33;
-  --border-color: #2c3e50;
-}
-
-/* ... resto das variáveis globais ... *//* Gerado por tools/gerar_assets.py - nao editar a mao. */
+/* ---------------------------------------------------------------- Claro */
 :root,
-:root[data-theme="original"] {
-  --cor-pergaminho: #F5E6C8;
-  --cor-pergaminho-borda: #E3CC9E;
-  --cor-pergaminho-mancha: #EBD8B0;
-  --cor-madeira: #5C3A21;
-  --cor-madeira-clara: #7A4E2D;
-  --cor-sombra: #3B2313;
-  --cor-texto: #3B2313;
-  --cor-texto-suave: #8A6A45;
-  --cor-verde: #4E8A3E;
-  --cor-vermelho: #B84A39;
-  --cor-ocre: #B8842F;
-  --cor-botao-texto: #FFF6DF;
-  --cor-input-bg: #fff9ec;
-  --cor-barra-alt: #5d9a4d;
-  --cor-botao-ultimo-hover: #c8923d;
-  --cor-fundo-fade: rgba(235, 216, 176, 0.45);
-  --cor-fundo-fade2: rgba(245, 230, 200, 0);
-  --cor-sombra-rgba: rgba(59,35,19,.25);
-  --cor-sombra-rgba-leve: rgba(59,35,19,.12);
-  --cor-evento-fundo: rgba(245, 230, 200, 0.88);
-  --cor-nivel-0: #e8dcc4;
-  --cor-nivel-1: #c9ddb3;
-  --cor-nivel-2: #8fbe7a;
-  --cor-nivel-3: #5f9650;
-  --cor-nivel-4: #2f6b39;
-  --cor-erro-borda: #7a281f;
+html[data-modo="claro"] {
+  --d-fundo: #E4E9EE;
+  --d-card: #F2F5F8;
+  --d-trilho: #E9EDF1;
+  --d-trilho-forte: #D7DEE5;
+  --d-hover: #DDE4EB;
+  --d-campo: #E9EDF1;
+  --d-texto: #1A2430;
+  --d-texto-2: #566574;
+  --d-divisor: #D7DEE5;
+
+  --d-acento: #8A5A33;
+  --d-acento-hover: #764A28;
+  --d-acento-fraco: rgba(138, 90, 51, 0.13);
+  --d-no-acento: #FBF3EA;
+
+  --d-sucesso: #2E6F40;
+  --d-sucesso-fundo: rgba(46, 111, 64, 0.13);
+  --d-alerta: #8A5A12;
+  --d-alerta-fundo: rgba(138, 90, 18, 0.13);
+  --d-erro: #A63429;
+  --d-erro-fundo: rgba(166, 52, 41, 0.12);
+  --d-foco: #8A5A33;
+  --d-veu: rgba(26, 36, 48, 0.45);
+
+  --d-nivel-0: #DDE4EB;
+  --d-nivel-1: #E3CEBB;
+  --d-nivel-2: #CFA782;
+  --d-nivel-3: #AD7A4E;
+  --d-nivel-4: #8A5A33;
+
+  --d-fonte: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --d-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --d-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+
+  --d-raio-card: 16px;
+  --d-raio-tile: 12px;
+  --d-raio-campo: 12px;
+  --d-raio-pilula: 999px;
 }
 
+/* --------------------------------------------------------------- Escuro */
+html[data-modo="escuro"] {
+  --d-fundo: #131A22;
+  --d-card: #1A242E;
+  --d-trilho: #243240;
+  --d-trilho-forte: #2E3E4F;
+  --d-hover: #293848;
+  --d-campo: #243240;
+  --d-texto: #E1E6EA;
+  --d-texto-2: #8B99A6;
+  --d-divisor: #263442;
+
+  --d-acento: #BF9068;
+  --d-acento-hover: #CFA37D;
+  --d-acento-fraco: rgba(191, 144, 104, 0.16);
+  --d-no-acento: #131A22;
+
+  --d-sucesso: #7DC492;
+  --d-sucesso-fundo: rgba(125, 196, 146, 0.15);
+  --d-alerta: #E6BF73;
+  --d-alerta-fundo: rgba(230, 191, 115, 0.16);
+  --d-erro: #EB8E82;
+  --d-erro-fundo: rgba(235, 142, 130, 0.16);
+  --d-foco: #BF9068;
+  --d-veu: rgba(8, 12, 17, 0.68);
+
+  --d-nivel-0: #243240;
+  --d-nivel-1: #4A3A2D;
+  --d-nivel-2: #6E523B;
+  --d-nivel-3: #966F4F;
+  --d-nivel-4: #BF9068;
 }

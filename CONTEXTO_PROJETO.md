@@ -80,21 +80,18 @@ Briefing técnico do **habitos-cloud** para outra IA (ou pessoa) entender o proj
 | Arquivo | Responsabilidade |
 |---|---|
 | `index.html` | Casca do PWA: login, topo, 4 abas (Hoje/Semana/Progresso/Ajustes), formulários, diálogo de retomada, scripts |
-| `app.js` | Toda a lógica de UI: auth, abas, cards, registros, progresso, ajustes, lembretes, monitor de GPS (iniciar/finalizar/checkpoint/recuperação), exportação |
-| `skin-boot.js` | Script síncrono do `<head>`: resolve skin/tema antes da primeira pintura, `?skin=`/`?tema=`, expõe `window.Aparencia` |
+| `app.js` | Toda a lógica de UI: auth, abas, cards, registros, progresso, ajustes (3 hábitos fixos), lembretes, monitor de GPS (iniciar/finalizar/checkpoint/recuperação), exportação |
+| `skin-boot.js` | Script síncrono do `<head>`: resolve tema Claro/Escuro/Auto antes da primeira pintura, expõe `window.Aparencia` |
 | `aparencia-ui.js` | Liga a seção Aparência (Ajustes), reflete o estado e adiciona `html.digitando` quando um campo recebe foco |
-| `monitor.js` | Lógica pura do monitor exposta em `window.MonitorTreino`: `Rastreador` (watchPosition), Haversine, formatadores, `svgTrajeto`, `gpx`. Sem DOM — reaproveitável num Foreground Service do APK |
-| `sw.js` | Service Worker: cache da casca (`habitos-vNN`), navegação network-first, `/api/*` e `/tg` nunca cacheados |
-| `manifest.webmanifest` | Manifest PWA (standalone, ícones 192/512) |
-| `pixel-snow.js` / `pixel-snow.css` | Fundo de neve pixelada — **desativado** no `app.js` por performance |
-| `previa-fontes.html` | Página de prévia da fonte Silkscreen |
-| `styles/theme.css` | Variáveis da paleta base bege/marrom (fonte única das cores de superfície) |
-| `styles/app.css` | Todo o estilo da UI Pixel: cards, abas, calendário, formulários, skin do treino, diálogo |
-| `styles/skins/base.css` | Camada neutra: esconde `.so-moderno` fora do tema Moderno |
-| `styles/skins/moderno-tokens.css` | Fontes Inter/Geist Mono self-hosted (OFL) e tokens `--m-*` (escuro/claro) |
-| `styles/skins/moderno.css` | Tema Moderno completo, escopado em `html[data-skin="moderno"]` |
-| `peso.css` | Estilos do acompanhamento de peso (cartão, gráfico SVG, tabela), com bloco Moderno |
-| `assets/` | Sprites dos personagens, ícones, fontes woff2 (Silkscreen, Inter, Geist Mono), licenças, som e favicon |
+| `monitor.js` | Lógica pura do monitor exposta em `window.MonitorTreino`: `Rastreador` (watchPosition, retomadas com timestamps monotônicos), Haversine, formatadores, `svgTrajeto` (com gaps tracejados), `gpx` (com `<trkseg>` separados por pausa) |
+| `sw.js` | Service Worker: cache da casca (`habitos-v31`), navegação network-first, `/api/*` e `/tg` nunca cacheados |
+| `manifest.webmanifest` | Manifest PWA (standalone, `#E4E9EE`/`#8A5A33`, ícones 192/512 gerados de `/logo.png`) |
+| `styles/theme.css` | Fontes Inter/Geist Mono self-hosted (OFL) e tokens tonais `--d-*` (Claro e Escuro) |
+| `styles/app.css` | Folha de estilo única e minimalista (sem bordas escuras pesadas nem sombras) |
+| `peso.css` | Estilos do acompanhamento de peso (cartão, gráfico SVG, tabela) usando tokens `--d-*` |
+| `assets/` | Novo logo (`favicon.png`, `icone_192.png`, `icone_512.png`) e fontes woff2 (Inter, Geist Mono + licenças OFL) |
+
+> Nota de execução local no AI Studio: `server.ts` roda o mesmo backend em Node.js 22 + `node:sqlite` na porta 3000, mantendo compatibilidade com Cloudflare Workers + D1 (`src/`).
 
 ### `migrations/`
 

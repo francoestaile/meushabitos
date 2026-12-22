@@ -1,9 +1,0 @@
-/*
- * base.css - camada neutra, carregada sempre.
- *
- * A skin Pixel nunca ve elementos exclusivos do Moderno. Esta e a UNICA
- * regra que pode afetar a Pixel, e so para esconder o que e novo.
- */
-html:not([data-skin="moderno"]) .so-moderno {
-  display: none !important;
-}

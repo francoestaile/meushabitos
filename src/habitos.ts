@@ -534,12 +534,14 @@ export async function todos(env: Env): Promise<
       log_mode: "value" | "set" | "check";
       rep_presets: number[];
       meta: Meta | null;
+      kind: string;
+      medida: boolean;
     }
   >
 > {
   const r = await env.DB.prepare(
     `select id, label, alias, active, parent_id, emoji, unit, default_value,
-            target_value, target_period, target_mode, log_mode, rep_presets
+            target_value, target_period, target_mode, log_mode, rep_presets, kind
        from habit order by sort_order`
   ).all<{
     id: string;
@@ -555,6 +557,7 @@ export async function todos(env: Env): Promise<
     target_mode: string | null;
     log_mode: string | null;
     rep_presets: string | null;
+    kind: string | null;
   }>();
 
   return r.results.map((h) => ({
@@ -568,7 +571,9 @@ export async function todos(env: Env): Promise<
     default_value: h.default_value,
     log_mode: normalizarLogMode(h.log_mode),
     rep_presets: parseRepPresets(h.rep_presets),
-    meta: metaDe(h),
+    meta: h.kind === "medida" ? null : metaDe(h),
+    kind: h.kind === "medida" ? "medida" : "acumulo",
+    medida: h.kind === "medida",
   }));
 }
 

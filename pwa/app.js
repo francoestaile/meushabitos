@@ -32,8 +32,8 @@ const estado = {
     resultado: null,
     habitId: null,
     ultimoCheckpoint: 0,
+    pendenteRecuperacao: false,
   },
-  skinTreino: null,
   peso: null,
   pesoPeriodo: "8s",
   calMes: (() => {
@@ -51,12 +51,16 @@ const HABITOS_FIXOS = new Set(["water", "run_min"]);
 const CHAVE_TRENO_EM_ANDAMENTO = "treino_em_andamento";
 const CHECKPOINT_MS = 10000;
 const RAIO_RETORNO_M = 150;
-const SKINS_TREINO = [
-  { id: "etezinho", src: "/assets/personagem_etezinho.png" },
-  { id: "fera", src: "/assets/personagem_fera.png" },
-  { id: "robo", src: "/assets/personagem_robo.png" },
-  { id: "pe_grande", src: "/assets/personagem_pe_grande.png" },
-];
+
+function ehHabitoFixo(h) {
+  if (!h) return false;
+  return (
+    HABITOS_FIXOS.has(h.id) ||
+    h.medida === true ||
+    h.kind === "medida" ||
+    h.alias === "peso"
+  );
+}
 
 function fmt(v) {
   const n = Number(v);
@@ -73,32 +77,10 @@ function esc(texto) {
   })[c]);
 }
 
-const MASCOTES = [
-  "/assets/personagem_urso.png",
-  "/assets/personagem_robo.png",
-  "/assets/personagem_etezinho.png",
-  "/assets/personagem_fera.png",
-  "/assets/personagem_barbudo.png",
-  "/assets/personagem_pe_grande.png",
-  "/assets/personagem_eterrobo.png",
-  "/assets/personagem_mao_sistina.png",
-  "/assets/personagem_drag_queen.png",
-];
-
 function diaNumero(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
   if (!m) return Math.floor(Date.now() / 86400000);
   return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000);
-}
-
-function mascoteDoDia(iso) {
-  const idx = ((diaNumero(iso) % MASCOTES.length) + MASCOTES.length) % MASCOTES.length;
-  return MASCOTES[idx];
-}
-
-function aplicarMascote(iso) {
-  const img = $("#mascote");
-  if (img) img.src = mascoteDoDia(iso);
 }
 
 function emojiDoHabito(h) {
@@ -243,12 +225,6 @@ async function carregarTudo() {
     estado.tz = config.timezone || estado.tz;
     estado.reportSlot = config.report_slot || "22:00";
     estado.aguaMeta = config.water_target ?? null;
-    try {
-      const salvo = localStorage.getItem("habitos_skin_treino");
-      estado.skinTreino = salvo && SKINS_TREINO.some((s) => s.id === salvo) ? salvo : null;
-    } catch {
-      estado.skinTreino = null;
-    }
 
     await Promise.all([carregarHoje(), carregarLembretes(), carregarHabitos(), carregarPeso()]);
     renderAjustes();
@@ -485,11 +461,9 @@ function cartao(linha) {
       // Respondida: os dois botoes continuam visiveis. O escolhido fica em
       // destaque; o outro fica apagado e desabilitado (a resposta do dia trava).
       const sim = feito && !naoHoje;
-      acoes = `<span class="confirmado${naoHoje ? " nao" : ""} apenas-classica" role="status">
-          <span aria-hidden="true">${naoHoje ? "❌" : "✅"}</span> ${naoHoje ? "Não" : "Confirmado"}</span>
-        <button class="botao${sim ? " botao-respondido" : ""} so-moderno" type="button" disabled aria-pressed="${sim}">
+      acoes = `<button class="botao${sim ? " botao-respondido" : ""}" type="button" disabled aria-pressed="${sim}">
           <span aria-hidden="true">${sim ? "✅ " : ""}</span>Sim</button>
-        <button class="botao botao-nao${naoHoje ? " botao-respondido" : ""} so-moderno" type="button" disabled aria-pressed="${naoHoje}">
+        <button class="botao botao-nao${naoHoje ? " botao-respondido" : ""}" type="button" disabled aria-pressed="${naoHoje}">
           <span aria-hidden="true">${naoHoje ? "❌ " : ""}</span>Não</button>`;
     } else {
       acoes = `<button class="botao" type="button" data-add="${esc(item.id)}" data-valor="1">Sim</button>
@@ -536,7 +510,6 @@ function cartao(linha) {
       <button type="button" class="nota-toggle" data-nota-toggle="${esc(item.id)}" aria-expanded="false">▸ nota</button>
       <input class="nota-input" data-nota="${esc(item.id)}" type="text" maxlength="500" placeholder="Título / nota (opcional)" hidden />
     </div>
-    ${linha.bateu ? '<img class="pixel feito-marca" src="/assets/icone_estrela.png" alt="Concluído" width="22" height="22" />' : ""}
   </article>`;
 }
 
@@ -684,11 +657,10 @@ function renderHoje(dados) {
     cartaoMonitor(),
     ...normais.map(cartao),
   ];
-  // Convite discreto (so na skin Moderno): com apenas os dois habitos fixos,
-  // sugere criar outro. O botao so aciona a navegacao de aba existente.
+  // Convite discreto: com apenas os 3 hábitos fixos, sugere criar outro.
   const convite =
-    lista.length <= 2
-      ? `<article class="cartao-habito so-moderno convite-habito">
+    lista.length <= 3
+      ? `<article class="cartao-habito convite-habito">
            <span class="emoji" aria-hidden="true">➕</span>
            <div class="rotulo">
              <h3>Quer acompanhar outra coisa?</h3>
@@ -699,7 +671,7 @@ function renderHoje(dados) {
            </div>
          </article>`
       : "";
-  $("#cartoes").innerHTML = [...blocos, convite].join("") || `<p class="suave vazio-estado"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="48" height="48" /> Nenhum hábito ativo.</p>`;
+  $("#cartoes").innerHTML = [...blocos, convite].join("") || `<p class="suave vazio-estado">Nenhum hábito ativo.</p>`;
   renderEventos(dados.eventos ?? []);
 }
 
@@ -735,7 +707,7 @@ function descricaoGrupo(grupo) {
 function renderEventos(eventos) {
   const grupos = gruposDe(eventos);
   if (!grupos.length) {
-    $("#eventos").innerHTML = `<li class="vazio suave"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="40" height="40" /> Nada registrado ainda hoje.</li>`;
+    $("#eventos").innerHTML = `<li class="vazio suave">Nada registrado ainda hoje.</li>`;
     return;
   }
 
@@ -841,20 +813,36 @@ function limparCheckpoint() {
   estado.monitor.ultimoCheckpoint = 0;
 }
 
+function distanciaDoCheckpoint(dados) {
+  if (!dados) return 0;
+  const exata = Number(dados.distanceM);
+  const pontos = Array.isArray(dados.points) ? dados.points : [];
+  const calculada = pontos.length >= 2 && mt() ? mt().distanciaTotal(pontos) : 0;
+  if (Number.isFinite(exata) && exata > 0) return Math.max(exata, calculada);
+  if (calculada > 0) return calculada;
+  const km = Number(dados.distanceKm);
+  return Number.isFinite(km) && km > 0 ? km * 1000 : 0;
+}
+
 /**
  * Fotografia do treino ativo no localStorage. Roda a cada ponto aceito, a
- * cada 10 s e quando a pagina fica oculta: se o navegador fechar ou suspender,
- * o treino volta na proxima abertura.
+ * cada 10 s, em visibilitychange e em pagehide: se o navegador fechar ou
+ * suspender, todos os pontos e trechos voltam na proxima abertura.
  */
 function salvarCheckpoint() {
   const r = estado.rastreador;
   if (!r || !estado.monitor.ativo) return;
-  const pontos = Array.isArray(r.pontos) ? r.pontos : [];
+  const pontos = Array.isArray(r.pontos) ? r.pontos.map((p) => p.slice()) : [];
+  const distanciaM = Math.max(
+    Number(r.distanciaM) || 0,
+    pontos.length >= 2 && mt() ? mt().distanciaTotal(pontos) : 0
+  );
   const dados = {
     habitId: estado.monitor.habitId || "run_min",
     startTime: r.inicioMs,
     lastUpdateTime: Date.now(),
-    distanceKm: Math.round(((r.distanciaM || 0) / 1000) * 100) / 100,
+    distanceM: Math.round(distanciaM * 10) / 10,
+    distanceKm: Math.round((distanciaM / 1000) * 100) / 100,
     points: pontos,
     startPoint: pontos[0] ?? null,
   };
@@ -911,7 +899,7 @@ function abrirDialogoRetomar(dados, perto) {
   const duracao = M?.formatarDuracao(
     (Number(dados.lastUpdateTime) - Number(dados.startTime)) / 1000
   ) ?? "0:00";
-  const distancia = M?.formatarDistanciaKm((Number(dados.distanceKm) || 0) * 1000) ?? "0,00";
+  const distancia = M?.formatarDistanciaKm(distanciaDoCheckpoint(dados)) ?? "0,00";
   const pontos = Array.isArray(dados.points) ? dados.points.length : 0;
 
   let texto;
@@ -984,9 +972,11 @@ async function salvarCheckpointAgora(dados) {
 
   fecharDialogoRetomar();
   const inicio = Math.floor(Number(dados.startTime) / 1000);
-  const fim = Math.max(Math.floor(Number(dados.lastUpdateTime) / 1000), inicio + 1);
+  const ultimoPontoSec = Number(pontos[pontos.length - 1]?.[2]) || 0;
+  const fim = Math.max(Math.floor(Number(dados.lastUpdateTime) / 1000), ultimoPontoSec, inicio + 1);
   const t = await enviarTreino({ started_at: inicio, ended_at: fim, coords: pontos });
   limparCheckpoint();
+  estado.monitor.pendenteRecuperacao = false;
 
   const m = estado.monitor;
   m.resultado = t;
@@ -1002,16 +992,21 @@ async function salvarCheckpointAgora(dados) {
 function descartarCheckpoint() {
   fecharDialogoRetomar();
   limparCheckpoint();
+  estado.monitor.pendenteRecuperacao = false;
   aviso("Treino descartado.");
 }
 
 /** Na abertura do app: retoma o rascunho salvo, se houver. */
 async function retomarTreinoSeHouver() {
   const dados = lerCheckpoint();
-  if (!dados) return;
+  if (!dados) {
+    estado.monitor.pendenteRecuperacao = false;
+    return;
+  }
 
+  estado.monitor.pendenteRecuperacao = true;
   let perto = null;
-  const partida = Array.isArray(dados.startPoint) ? dados.startPoint : null;
+  const partida = Array.isArray(dados.startPoint) ? dados.startPoint : (dados.points[0] ?? null);
   if (partida && mt()) {
     const pos = await posicaoAtual(5000);
     if (pos) {
@@ -1019,7 +1014,9 @@ async function retomarTreinoSeHouver() {
       if (Number.isFinite(d)) perto = d <= RAIO_RETORNO_M;
     }
   }
-  abrirDialogoRetomar(dados, perto);
+  // Se o usuario ja retomou ou descartou enquanto aguardava o GPS, nao reabre.
+  if (estado.monitor.ativo || !lerCheckpoint()) return;
+  abrirDialogoRetomar(lerCheckpoint() || dados, perto);
 }
 
 function iniciarMonitor(dados = null) {
@@ -1028,17 +1025,33 @@ function iniciarMonitor(dados = null) {
     aviso("Monitor indisponível. Recarregue a página.", "erro");
     return;
   }
+  if (estado.monitor.ativo) return;
+
+  // Nunca sobrescreve um treino interrompido ainda nao decidido.
+  if (!dados) {
+    const salvo = lerCheckpoint();
+    if (salvo) {
+      estado.monitor.pendenteRecuperacao = true;
+      abrirDialogoRetomar(salvo, null);
+      return;
+    }
+  }
 
   const m = estado.monitor;
-  const pontosSalvos = dados && Array.isArray(dados.points) ? dados.points : [];
+  const pontosSalvos =
+    dados && Array.isArray(dados.points)
+      ? dados.points.filter((p) => Array.isArray(p) && p.length >= 3).map((p) => p.slice())
+      : [];
+  const distanciaInicial = dados ? distanciaDoCheckpoint({ ...dados, points: pontosSalvos }) : 0;
+  const inicioMs = dados && Number(dados.startTime) > 0 ? Number(dados.startTime) : Date.now();
+
+  m.pendenteRecuperacao = false;
   m.ativo = true;
   m.erro = "";
   m.status = "Buscando GPS...";
   m.pontos = pontosSalvos.length;
-  m.distanciaM = (Number(dados?.distanceKm) || 0) * 1000;
-  m.duracaoSec = dados
-    ? Math.max(0, Math.round((Date.now() - Number(dados.startTime)) / 1000))
-    : 0;
+  m.distanciaM = distanciaInicial;
+  m.duracaoSec = dados ? Math.max(0, Math.round((Date.now() - inicioMs) / 1000)) : 0;
   m.resultado = null;
   m.habitId =
     dados?.habitId ||
@@ -1068,8 +1081,8 @@ function iniciarMonitor(dados = null) {
   const semente = dados
     ? {
         pontos: pontosSalvos,
-        distanciaM: (Number(dados.distanceKm) || 0) * 1000,
-        inicioMs: Number(dados.startTime) || Date.now(),
+        distanciaM: distanciaInicial,
+        inicioMs,
         gapFromPrevious: true,
       }
     : {};
@@ -1140,6 +1153,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && estado.monitor.ativo) {
     pedirWakeLock();
   }
+});
+
+window.addEventListener("pagehide", () => {
+  if (estado.monitor.ativo) salvarCheckpoint();
 });
 
 // ---------------------------------------------------------------------------
@@ -1434,22 +1451,6 @@ function renderTreinoDetalhe() {
   const duracao = M?.formatarDuracao(t.duration_sec) ?? "0:00";
   const distancia = M?.formatarDistanciaKm(t.distance_m) ?? "0,00";
   const ritmo = M?.formatarRitmo(t.avg_pace_sec_per_km) ?? "—";
-  const skin = estado.skinTreino;
-
-  const statsSkin = skin ? `<div class="treino-skin">
-        <img class="pixel treino-skin-mascote" src="${SKINS_TREINO.find((s) => s.id === skin)?.src}" alt="${esc(
-          SKINS_TREINO.find((s) => s.id === skin)?.id ?? ""
-        )}" width="136" height="128" />
-        <div class="treino-placa" role="note">
-          <span class="placa-item"><small>tempo</small><strong>${esc(duracao)}</strong></span>
-          <span class="placa-item"><small>distância</small><strong>${esc(distancia)}</strong></span>
-          <span class="placa-item"><small>ritmo</small><strong>${esc(ritmo)}</strong></span>
-        </div>
-      </div>` : `<div class="stats treino-stats">
-        <div class="stat"><span class="stat-valor">${esc(duracao)}</span><span class="stat-rotulo">tempo</span></div>
-        <div class="stat"><span class="stat-valor">${esc(distancia)} km</span><span class="stat-rotulo">distância</span></div>
-        <div class="stat"><span class="stat-valor">${esc(ritmo)}</span><span class="stat-rotulo">ritmo (min/km)</span></div>
-      </div>`;
 
   alvo.innerHTML = `<article class="treino-resumo">
     <header class="treino-cabecalho">
@@ -1460,32 +1461,15 @@ function renderTreinoDetalhe() {
       <span class="selo verde">salvo</span>
     </header>
     <div class="treino-desenho">${desenho}</div>
-    ${statsSkin}
+    <div class="stats treino-stats">
+      <div class="stat"><span class="stat-valor">${esc(duracao)}</span><span class="stat-rotulo">tempo</span></div>
+      <div class="stat"><span class="stat-valor">${esc(distancia)} km</span><span class="stat-rotulo">distância</span></div>
+      <div class="stat"><span class="stat-valor">${esc(ritmo)}</span><span class="stat-rotulo">ritmo (min/km)</span></div>
+    </div>
     <div class="acoes">
       <button class="botao" type="button" data-gpx="${esc(t.id)}">Exportar Rota / Strava (GPX)</button>
     </div>
   </article>`;
-
-  renderSkinToggles();
-}
-
-function renderSkinToggles() {
-  const alvo = $("#skin-toggles");
-  if (!alvo) return;
-
-  if (!ehCorrida(habitoStats()) || !estado.treinoDetalhe) {
-    alvo.innerHTML = "";
-    return;
-  }
-
-  const atual = estado.skinTreino;
-  alvo.innerHTML = `<div class="acoes-linha treino-skin-opcoes">
-      <span class="suave">skin</span>
-      ${SKINS_TREINO.map(
-        (s) =>
-          `<button type="button" class="skin-toggle${atual === s.id ? " selecionado" : ""}" data-skin="${s.id}" aria-pressed="${atual === s.id}"><img src="${s.src}" alt="${esc(s.id)}" width="22" height="22" /></button>`
-      ).join("")}
-    </div>`;
 }
 
 function renderDiaDetalhe() {
@@ -1826,7 +1810,7 @@ function renderPesoView(hab) {
 // ---------------------------------------------------------------------------
 
 function metaTexto(h) {
-  if (!h.meta) return "sem meta";
+  if (!h.meta) return "";
   if (h.meta.modo === "sessions") return `${fmt(h.meta.valor)} sessões/semana`;
   if (h.meta.modo === "days") return `${fmt(h.meta.valor)} dias/semana`;
   return h.meta.periodo === "week"
@@ -1852,7 +1836,7 @@ function renderHabitos(pais) {
         <div class="acoes-linha">
           <button class="botao-fantasma" type="button" data-check-editar="${esc(h.id)}">editar</button>
           ${
-            HABITOS_FIXOS.has(h.id)
+            ehHabitoFixo(h)
               ? `<span class="selo">fixo</span>`
               : `<button class="botao-fantasma" type="button"
                   data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
@@ -1865,15 +1849,22 @@ function renderHabitos(pais) {
     : `<li class="vazio suave">Nenhuma pergunta ainda.</li>`;
 
   $("#habitos-lista").innerHTML = normais.length
-    ? normais.map((h) => `<li class="gestao-item${h.active ? "" : " off"}">
+    ? normais.map((h) => {
+        const detalhes = [
+          h.alias ? `/${h.alias}` : h.id,
+          h.unit,
+          h.default_value ? `padrão ${fmt(h.default_value)}` : "",
+          metaTexto(h),
+        ].filter(Boolean).join(" · ");
+        return `<li class="gestao-item${h.active ? "" : " off"}">
         <div class="gestao-texto">
           <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}</strong>
-          <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(h.unit)}${h.default_value ? ` · padrão ${fmt(h.default_value)}` : ""} · ${esc(metaTexto(h))}</span>
+          <span class="suave">${esc(detalhes)}</span>
         </div>
         <div class="acoes-linha">
           <button class="botao-fantasma" type="button" data-habito-editar="${esc(h.id)}">editar</button>
           ${
-            HABITOS_FIXOS.has(h.id)
+            ehHabitoFixo(h)
               ? `<span class="selo">fixo</span>`
               : `<button class="botao-fantasma" type="button"
                   data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
@@ -1882,7 +1873,8 @@ function renderHabitos(pais) {
           <button class="botao-fantasma perigo" type="button" data-habito-del="${esc(h.id)}">excluir</button>`
           }
         </div>
-      </li>`).join("")
+      </li>`;
+      }).join("")
     : `<li class="vazio suave">Nenhum hábito.</li>`;
 }
 
@@ -1948,7 +1940,7 @@ function preencherFormPeso() {
   const form = document.getElementById("form-peso");
   if (!form) return;
   const p = estado.peso;
-  form.ativo.value = p?.ativo ? "1" : "0";
+  if (form.ativo) form.ativo.value = "1";
   form.dia_semana.value = p?.dia_sugerido ? String(p.dia_sugerido) : "";
   form.lembrete.value = p?.lembrete ? "1" : "0";
   form.horario.value = p?.horario || "07:30";
@@ -1959,23 +1951,15 @@ function preencherFormPeso() {
 // Escritas
 // ---------------------------------------------------------------------------
 
-function personagemAleatorio() {
-  return MASCOTES[Math.floor(Math.random() * MASCOTES.length)];
-}
-
-function aviso(texto, tipo = "ok", opcoes = {}) {
+function aviso(texto, tipo = "ok") {
   const caixa = $("#aviso");
-  const sprite = opcoes.sprite || (tipo === "ok" ? personagemAleatorio() : null);
-  caixa.className = `aviso ${tipo}${sprite ? " aviso-pixel" : ""}`;
+  caixa.className = `aviso ${tipo}`;
+  caixa.textContent = texto;
   caixa.hidden = false;
   clearTimeout(aviso.timer);
-  if (sprite) {
-    caixa.innerHTML = `<img class="pixel aviso-sprite" src="${esc(sprite)}" alt="" width="48" height="48" /><span class="aviso-texto">${esc(texto)}</span>`;
-    aviso.timer = setTimeout(() => { caixa.hidden = true; }, 2500);
-  } else {
-    caixa.textContent = texto;
-    aviso.timer = setTimeout(() => { caixa.hidden = true; }, 3200);
-  }
+  aviso.timer = setTimeout(() => {
+    caixa.hidden = true;
+  }, tipo === "erro" ? 3200 : 2500);
 }
 
 async function comTrava(acao) {
@@ -2326,7 +2310,7 @@ $("#form-peso").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const f = ev.target;
   const corpo = {
-    ativo: f.ativo.value === "1",
+    ativo: true,
     dia_semana: f.dia_semana.value === "" ? null : Number(f.dia_semana.value),
     lembrete: f.lembrete.value === "1",
     horario: f.horario.value || "07:30",
@@ -2461,19 +2445,6 @@ $("#dia-detalhe").addEventListener("click", (ev) => {
   aviso("GPX exportado.");
 });
 
-$("#skin-toggles").addEventListener("click", (ev) => {
-  const btn = ev.target.closest("[data-skin]");
-  if (!btn) return;
-  const id = btn.dataset.skin;
-  if (id && id === estado.skinTreino) {
-    estado.skinTreino = null;
-    try { localStorage.removeItem("habitos_skin_treino"); } catch { /* localStorage indisponivel */ }
-  } else if (id) {
-    estado.skinTreino = id;
-    try { localStorage.setItem("habitos_skin_treino", id); } catch { /* ignora */ }
-  }
-  renderProgresso();
-});
 
 $("#btn-toggle-dica-treino").addEventListener("click", (ev) => {
   const btn = ev.target.closest("#btn-toggle-dica-treino");
@@ -2885,10 +2856,10 @@ $("#lembretes").addEventListener("click", (ev) => {
 // Inicio
 // ---------------------------------------------------------------------------
 
-// O seletor de fundo antigo da skin Pixel foi removido. Qualquer valor salvo
-// em `habitos_tema` e ignorado e limpo para nao voltar a ser aplicado.
+// Limpa chaves antigas da skin Pixel/skins de treino removidas.
 try {
   localStorage.removeItem("habitos_tema");
+  localStorage.removeItem("habitos_skin_treino");
 } catch {
   // localStorage indisponivel
 }

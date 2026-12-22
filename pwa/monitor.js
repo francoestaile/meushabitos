@@ -177,21 +177,28 @@
     return new Date(Number(seg) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
   }
 
-  /** GPX 1.1 compativel com Strava (trkpt + time). */
+  /** GPX 1.1 compativel com Strava (trkpt + time), preservando pausas em <trkseg> separados. */
   function gpx(opcoes = {}) {
     const nome = opcoes.nome || "Treino";
     const coords = Array.isArray(opcoes.coords) ? opcoes.coords : [];
-    const pontos = coords
-      .map((p) => {
-        if (!Array.isArray(p)) return "";
-        const lat = Number(p[0]);
-        const lng = Number(p[1]);
-        const t = Number(p[2]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return "";
-        const hora = Number.isFinite(t) && t > 0 ? `<time>${isoDeEpoch(t)}</time>` : "";
-        return `      <trkpt lat="${lat}" lon="${lng}">${hora}</trkpt>`;
-      })
-      .filter(Boolean)
+    const segmentos = [];
+    let atual = [];
+    for (const p of coords) {
+      if (!Array.isArray(p)) continue;
+      const lat = Number(p[0]);
+      const lng = Number(p[1]);
+      const t = Number(p[2]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (p[3] && atual.length) {
+        segmentos.push(atual);
+        atual = [];
+      }
+      const hora = Number.isFinite(t) && t > 0 ? `<time>${isoDeEpoch(t)}</time>` : "";
+      atual.push(`      <trkpt lat="${lat}" lon="${lng}">${hora}</trkpt>`);
+    }
+    if (atual.length) segmentos.push(atual);
+    const corpoSegs = (segmentos.length ? segmentos : [[]])
+      .map((seg) => `    <trkseg>\n${seg.join("\n")}\n    </trkseg>`)
       .join("\n");
 
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -202,9 +209,7 @@
   </metadata>
   <trk>
     <name>${escXml(nome)}</name>
-    <trkseg>
-${pontos}
-    </trkseg>
+${corpoSegs}
   </trk>
 </gpx>
 `;
@@ -239,21 +244,26 @@ ${pontos}
       }
 
       const pontos = Array.isArray(opcoes.pontos)
-        ? opcoes.pontos.filter((p) => Array.isArray(p) && p.length >= 3)
+        ? opcoes.pontos
+            .filter((p) => Array.isArray(p) && p.length >= 3)
+            .map((p) => p.slice())
         : [];
 
+      const distanciaCalculada = distanciaTotal(pontos);
+      const distanciaOpc = Number(opcoes.distanciaM);
       this.ativo = true;
       this.inicioMs = Number(opcoes.inicioMs) > 0 ? Number(opcoes.inicioMs) : Date.now();
       this.fimMs = null;
-      this.pontos = pontos.slice();
-      this.distanciaM = Number.isFinite(Number(opcoes.distanciaM))
-        ? Number(opcoes.distanciaM)
-        : distanciaTotal(this.pontos);
+      this.pontos = pontos;
+      this.distanciaM =
+        opcoes.distanciaM !== undefined && opcoes.distanciaM !== null && Number.isFinite(distanciaOpc)
+          ? Math.max(distanciaOpc, distanciaCalculada)
+          : distanciaCalculada;
       this.ultimo = this.pontos.length ? this.pontos[this.pontos.length - 1] : null;
       this.recebeuPonto = this.pontos.length > 0;
       // Ao retomar, o primeiro ponto novo fecha o buraco do GPS: a distancia
-      // em linha reta desde o ultimo ponto salvo continua sendo somada, mas o
-      // trecho e marcado para aparecer tracejado no SVG.
+      // desde o ultimo ponto salvo continua sendo somada, o trecho e marcado
+      // para aparecer tracejado no SVG e virar um novo <trkseg> no GPX.
       this.gapPendente = Boolean(opcoes.gapFromPrevious) && this.pontos.length > 0;
       this.onStatus("Buscando GPS...");
 
@@ -275,9 +285,12 @@ ${pontos}
         return;
       }
 
-      const t = Number.isFinite(pos.timestamp)
+      const tBruto = Number.isFinite(pos.timestamp)
         ? Math.floor(pos.timestamp / 1000)
         : Math.floor(Date.now() / 1000);
+      // Garante ordem cronologica mesmo se o Android devolver fix em cache ou
+      // houver pequeno ajuste de relogio apos retomar o app.
+      const t = this.ultimo ? Math.max(tBruto, Number(this.ultimo[2]) || 0) : tBruto;
       const ponto = [latitude, longitude, t];
 
       if (this.ultimo) {
@@ -328,13 +341,14 @@ ${pontos}
       this._pararWatch();
 
       const inicio = Math.floor(this.inicioMs / 1000);
-      const fim = Math.max(Math.floor(this.fimMs / 1000), inicio + 1);
+      const ultimoPontoSec = this.ultimo ? Number(this.ultimo[2]) || 0 : 0;
+      const fim = Math.max(Math.floor(this.fimMs / 1000), ultimoPontoSec, inicio + 1);
       return {
         started_at: inicio,
         ended_at: fim,
-        duration_sec: this.duracaoSec(),
+        duration_sec: Math.max(this.duracaoSec(), fim - inicio),
         distance_m: Math.round(this.distanciaM * 10) / 10,
-        coords: this.pontos.slice(),
+        coords: this.pontos.map((p) => p.slice()),
       };
     }
 

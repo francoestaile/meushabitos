@@ -16,6 +16,7 @@ export interface Env {
   TELEGRAM_WEBHOOK_SECRET: string;
   APP_TOKEN: string;
   COOKIE_KEY: string;
+  LOCAL_DEV_OPEN?: boolean;
 }
 
 export function json(dados: unknown, status = 200): Response {

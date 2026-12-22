@@ -5,6 +5,47 @@ lembretes automáticos ligados e registro livre funcionando. Este arquivo é
 autossuficiente: qualquer assistente consegue continuar daqui sem o histórico
 da conversa.
 
+## Atualização 22/12/2026 — UI única limpa, 3 hábitos fixos, correção treino GPS/GPX e novo logo
+
+- **Skin Clássica / pixel-art removida por completo:** excluídos sprites
+  (`personagem_*.png`, `icone_*.png` legados), fonte Silkscreen, `som_pergaminho.wav`,
+  `previa-fontes.html` e `pwa/styles/skins/`. O app agora tem **uma única interface
+  tonal limpa** (Claro e Escuro), com `theme.css` (fontes Inter/Geist Mono + tokens
+  `--d-*`) e `app.css` unificado sem bordas escuras pesadas nem sombras.
+- **Paleta final:**
+  - Claro: fundo `#E4E9EE`, cards `#F2F5F8`, trilhos `#E9EDF1` / `#D7DEE5`,
+    texto `#1A2430`, secundário `#566574`, acento `#8A5A33` (hover `#764A28`, sobre
+    acento `#FBF3EA`).
+  - Escuro: fundo `#131A22`, cards `#1A242E`, trilhos `#243240`, texto `#E1E6EA`,
+    secundário `#8B99A6`, acento `#BF9068`.
+- **Ajustes visuais:** `html`/`body` cobrem `min-height: 100dvh` com `--d-fundo` até o
+  fim da tela (sem faixa marrom no rodapé); cabeçalho “Hoje” em caixa tonal; emojis em
+  ladrilho fixo `40x40px` alinhados horizontalmente com o título; toast `#aviso`
+  centralizado na horizontal acima das abas; texto `"Pronto para começar."` sem fonte
+  monoespaçada; texto `"sem meta"` removido dos hábitos sem meta; número + `"km"` no
+  monitor cabem em 360px sem corte; botão pós-treino `"Iniciar nova corrida"`;
+  perguntas Sim/Não mantêm os dois botões visíveis após resposta (escolhido destacado,
+  outro esmaecido/desabilitado).
+- **Novo logo:** `/logo.png` convertido em `favicon.png` (64×64), `icone_192.png`
+  (192×192) e `icone_512.png` (512×512). `manifest.webmanifest` atualizado com cores
+  `#E4E9EE` / `#8A5A33`.
+- **Correção crítica do treino interrompido/retomado:**
+  - `pwa/monitor.js`: `gpx()` agora divide `<trkseg>` sempre que há `p[3]` (ponto de
+    retomada), preservando pausas para o Strava; `_receber()` garante timestamps
+    monotônicos (evita rejeição por ordem cronológica após cache/ajuste de relógio no
+    Android); `iniciar()` copia pontos e preserva distância acumulada exata;
+    `finalizar()` garante `ended_at >= último ponto`.
+  - `pwa/app.js`: checkpoint agora salva `distanceM` exato além de `distanceKm`,
+    adiciona listener `pagehide`, e `iniciarMonitor()` impede sobrescrever um treino
+    interrompido pendente enquanto o diálogo de recuperação aguarda decisão.
+- **3 hábitos fixos (não podem ser desativados nem excluídos):** Água (`water`),
+  Corrida/Caminhada (`run_min`) e **Controle de peso** (`kind = 'medida'` /
+  `alias = 'peso'`). Protegido no backend (`src/api.ts` + `src/habitos.ts` retornando
+  HTTP 409) e na UI (`pwa/app.js` + `pwa/index.html`).
+- **`sw.js` em `habitos-v31`** (casca atualizada sem arquivos removidos).
+- **Deploy Cloudflare:** não executado neste ambiente (sem credenciais `wrangler`);
+  rodar `npx wrangler deploy` no repositório local quando pronto.
+
 ## Atualização 10/12/2026 — Moderno com a paleta do Pixel + emoji escolhível
 
 - Paleta do Moderno substituída: **claro = exatamente as cores do Pixel**

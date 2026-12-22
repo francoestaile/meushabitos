@@ -84,11 +84,11 @@ export function lerCookie(req: Request): string | null {
  * cookie sem TLS em localhost, mas em producao o cookie nunca sai sem TLS.
  */
 export function cookieSessao(valor: string, seguro = true): string {
-  const secure = seguro ? "; Secure" : "";
-  return `${COOKIE_NOME}=${valor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${TTL}${secure}`;
+  const attrs = seguro ? "; SameSite=None; Secure" : "; SameSite=Lax";
+  return `${COOKIE_NOME}=${valor}; Path=/; HttpOnly; Max-Age=${TTL}${attrs}`;
 }
 
 export function cookieLimpar(seguro = true): string {
-  const secure = seguro ? "; Secure" : "";
-  return `${COOKIE_NOME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  const attrs = seguro ? "; SameSite=None; Secure" : "; SameSite=Lax";
+  return `${COOKIE_NOME}=; Path=/; HttpOnly; Max-Age=0${attrs}`;
 }

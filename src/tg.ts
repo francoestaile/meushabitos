@@ -80,7 +80,7 @@ export async function webhook(req: Request, env: Env): Promise<Response> {
 
   let update: Update;
   try {
-    update = await req.json<Update>();
+    update = (await req.json()) as Update;
   } catch {
     return new Response("json invalido", { status: 400 });
   }

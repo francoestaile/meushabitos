@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Service worker minimo: guarda a casca do app para abrir offline.
  *
  * Dados (/api/*) NUNCA entram no cache: sao sempre rede. Navegacao usa
@@ -7,7 +7,7 @@
  * Ao mudar qualquer arquivo da casca, suba a versao do CACHE.
  */
 
-const CACHE = "habitos-v30";
+const CACHE = "habitos-v31";
 const CASCA = [
   "/",
   "/index.html",
@@ -17,15 +17,11 @@ const CASCA = [
   "/aparencia-ui.js",
   "/styles/theme.css",
   "/styles/app.css",
-  "/styles/skins/base.css",
-  "/styles/skins/moderno-tokens.css",
-  "/styles/skins/moderno.css",
   "/peso.css",
   "/manifest.webmanifest",
   "/assets/favicon.png",
   "/assets/icone_192.png",
-  "/assets/fonts/silkscreen-400.woff2",
-  "/assets/fonts/silkscreen-700.woff2",
+  "/assets/icone_512.png",
   "/assets/fontes/inter-latin.woff2",
   "/assets/fontes/inter-latin-ext.woff2",
   "/assets/fontes/geist-mono-latin.woff2",
@@ -81,5 +77,3 @@ self.addEventListener("fetch", (evento) => {
     })
   );
 });
-
-

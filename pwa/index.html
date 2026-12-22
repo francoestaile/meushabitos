@@ -10,8 +10,9 @@
     <script src="/skin-boot.js"></script>
     <title>Hábitos</title>
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/assets/favicon.png" />
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
     <link rel="apple-touch-icon" href="/assets/icone_192.png" />
+    <link rel="stylesheet" href="/styles/theme.css" />
     <link rel="stylesheet" href="/styles/app.css" />
     <link rel="stylesheet" href="/peso.css" />
   </head>
@@ -37,7 +38,7 @@
           <p id="subtitulo" class="suave"></p>
         </div>
         <div class="topo-acoes">
-          <button id="atualizar" class="botao-fantasma" type="button" title="Atualizar">↻</button>
+          <button id="atualizar" class="botao-fantasma" type="button" title="Atualizar" aria-label="Atualizar">↻</button>
           <button id="sair" class="botao-fantasma" type="button">Sair</button>
         </div>
       </header>
@@ -81,7 +82,6 @@
           </p>
           <button class="botao-fantasma dica-toggle" id="btn-toggle-dica-treino" type="button" aria-expanded="false">?</button>
           <div id="dia-detalhe"></div>
-          <div id="skin-toggles" class="skin-toggles"></div>
         </section>
 
         <section id="aba-ajustes" class="aba" hidden>
@@ -184,12 +184,13 @@
           <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">⚖️</span>Peso
             <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-peso" type="button" aria-expanded="false">?</button>
           </h2>
-          <p class="suave dica" id="explicacao-peso" hidden>Pesar-se no mesmo dia, de manhã e em condições parecidas ajuda a comparar semanas. O app destaca a média semanal porque o peso varia naturally de um dia para o outro.</p>
+          <p class="suave dica" id="explicacao-peso" hidden>Pesar-se no mesmo dia, de manhã e em condições parecidas ajuda a comparar semanas. O app destaca a média semanal porque o peso varia naturalmente de um dia para o outro.</p>
           <form id="form-peso" class="form-gestao">
-            <label class="campo compacto">
-              <span>Acompanhar peso</span>
-              <select name="ativo"><option value="1">Sim</option><option value="0">Não</option></select>
-            </label>
+            <div class="campo-fixo">
+              <span>Controle de peso</span>
+              <span class="selo">fixo</span>
+            </div>
+            <input type="hidden" name="ativo" value="1" />
             <label class="campo compacto">
               <span>Dia sugerido</span>
               <select name="dia_semana">
