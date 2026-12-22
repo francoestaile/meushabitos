@@ -19,6 +19,7 @@ import * as treinos from "./treinos";
 import { executar } from "./scheduler";
 import * as resumo from "./resumo";
 import * as sessao from "./sessao";
+import * as backup from "./backup";
 
 const MAX_NOTA = 500;
 const MAX_CHAVE = 120;
@@ -101,6 +102,11 @@ export async function api(req: Request, env: Env): Promise<Response> {
 
   if (partes[1] === "export.csv" && req.method === "GET") {
     return exportarCsv(req, env);
+  }
+
+  if (partes[1] === "backup") {
+    if (req.method === "GET" && !partes[2]) return baixarBackup(req, env);
+    if (req.method === "POST" && partes[2] === "restore") return restaurarBackup(req, env);
   }
 
   if (partes[1] === "events") {
@@ -926,6 +932,71 @@ async function exportarCsv(req: Request, env: Env): Promise<Response> {
       "cache-control": "no-store",
     },
   });
+}
+
+function origemValida(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  try {
+    const origemHost = new URL(origin).host.toLowerCase();
+    const hostHeader = (
+      req.headers.get("x-forwarded-host") ||
+      req.headers.get("host") ||
+      new URL(req.url).host
+    )
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(hostHeader) && origemHost === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
+async function baixarBackup(req: Request, env: Env): Promise<Response> {
+  const modo = new URL(req.url).searchParams.get("modo");
+  const { dataArquivo, backup: dados } = await backup.exportar(env, modo);
+  return new Response(JSON.stringify(dados, null, 2), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="habitos-backup-${dataArquivo}.json"`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+async function restaurarBackup(req: Request, env: Env): Promise<Response> {
+  if (!origemValida(req)) {
+    return json({ erro: "origem nao permitida" }, 403);
+  }
+  const lenHeader = Number(req.headers.get("content-length") || "0");
+  if (Number.isFinite(lenHeader) && lenHeader > backup.MAX_BACKUP_BYTES) {
+    return json({ erro: "arquivo de backup acima do limite (15 MB)" }, 413);
+  }
+  let texto: string;
+  try {
+    texto = await req.text();
+  } catch {
+    return json({ erro: "nao foi possivel ler o arquivo" }, 400);
+  }
+  if (texto.length > backup.MAX_BACKUP_BYTES) {
+    return json({ erro: "arquivo de backup acima do limite (15 MB)" }, 413);
+  }
+  let corpo: unknown;
+  try {
+    corpo = JSON.parse(texto);
+  } catch {
+    return json({ erro: "arquivo JSON invalido" }, 400);
+  }
+
+  try {
+    const resultado = await backup.restaurar(env, corpo);
+    return json(resultado, 200);
+  } catch (e) {
+    if (!(e instanceof backup.ErroBackup)) throw e;
+    return json({ erro: e.message }, 400);
+  }
 }
 
 interface CorpoEvento {

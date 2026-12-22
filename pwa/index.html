@@ -235,10 +235,27 @@
           <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">💾</span>Backup
             <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-backup" type="button" aria-expanded="false">?</button>
           </h2>
-          <p class="suave dica" id="explicacao-backup" hidden>Exporta e importa todos os hábitos de todo o período.</p>
-          <div class="acoes">
-            <button id="exportar" class="botao" type="button">Exportar Histórico (CSV)</button>
-            <button id="importar" class="botao-fantasma" type="button">Importar Histórico (CSV)</button>
+          <p class="suave dica" id="explicacao-backup" hidden>Salve um backup completo em JSON (hábitos ativos e arquivados, registros, treinos de GPS e preferências) ou exporte o histórico em CSV para planilhas.</p>
+          <div class="form-gestao">
+            <div class="gestao-texto">
+              <strong>Backup completo (JSON)</strong>
+              <span class="suave">Hábitos, histórico, treinos de GPS e preferências.</span>
+            </div>
+            <div class="acoes">
+              <button id="backup-exportar" class="botao" type="button">Fazer backup</button>
+              <button id="backup-restaurar" class="botao-fantasma" type="button">Restaurar backup</button>
+              <input id="arquivo-backup" type="file" accept="application/json,.json" hidden />
+            </div>
+            <p id="backup-status" class="suave dica" role="status" hidden></p>
+          </div>
+          <div class="form-gestao">
+            <div class="gestao-texto">
+              <strong>Planilha (CSV)</strong>
+              <span class="suave">Apenas o histórico de registros para abrir em planilhas.</span>
+            </div>
+            <div class="acoes">
+              <button id="exportar" class="botao-fantasma" type="button">Exportar CSV</button>
+            </div>
           </div>
         </section>
       </main>

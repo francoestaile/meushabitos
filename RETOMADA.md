@@ -5,6 +5,26 @@ lembretes automáticos ligados e registro livre funcionando. Este arquivo é
 autossuficiente: qualquer assistente consegue continuar daqui sem o histórico
 da conversa.
 
+## Atualização 22/12/2026 — Backup completo (JSON) em Ajustes
+
+- **Novo módulo `src/backup.ts`:** exportação (`GET /api/backup`) e restauração
+  idempotente (`POST /api/backup/restore`) em JSON (`habitos-backup-AAAA-MM-DD.json`,
+  formato `habitos-backup`, versão `1`, limite de 15 MB).
+- **Conteúdo exportado:** todos os hábitos (ativos e arquivados, mesmo sem registros)
+  com configurações completas, lembretes, registros históricos, treinos GPS com todos
+  os pontos/pausas (`p[3]=1`) e preferências básicas (`modo`, `timezone`,
+  `report_slot`). Tokens e `tg_chat_id` ficam fora do arquivo.
+- **Restauração com merge seguro:** numa instalação limpa com os 3 hábitos fixos
+  (Água, Corrida/Caminhada e Controle de peso), reconhece e mescla os fixos sem
+  duplicar, mantém fixos ativos, cria os hábitos extras (preservando arquivados,
+  emojis, metas e modalidade Sim/Não) e restaura eventos/treinos ignorando duplicatas
+  (re-importar o mesmo JSON gera zero duplicações).
+- **UI em Ajustes:** cartões separados para **Backup completo (JSON)** (`Fazer backup`
+  e `Restaurar backup`) e **Planilha (CSV)** (`Exportar CSV`).
+- **`sw.js` em `habitos-v32`**.
+- **Deploy Cloudflare:** não executado neste ambiente (sem credenciais `wrangler`);
+  rodar `npx wrangler deploy` no repositório local.
+
 ## Atualização 22/12/2026 — UI única limpa, 3 hábitos fixos, correção treino GPS/GPX e novo logo
 
 - **Skin Clássica / pixel-art removida por completo:** excluídos sprites

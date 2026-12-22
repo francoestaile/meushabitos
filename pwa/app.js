@@ -2285,6 +2285,112 @@ $("#exportar").addEventListener("click", () => {
   window.location.href = "/api/export.csv?days=3650";
 });
 
+$("#backup-exportar")?.addEventListener("click", async () => {
+  const modo = window.Aparencia?.obter?.().modo || "auto";
+  const statusEl = $("#backup-status");
+  try {
+    const r = await fetch(`/api/backup?modo=${encodeURIComponent(modo)}`, {
+      credentials: "same-origin",
+    });
+    if (r.status === 401) {
+      mostrarLogin();
+      return;
+    }
+    if (!r.ok) {
+      let msg = `erro ${r.status}`;
+      try {
+        const j = await r.json();
+        if (j?.erro) msg = j.erro;
+      } catch {
+        // usa mensagem padrao
+      }
+      throw new Error(msg);
+    }
+    const cd = r.headers.get("content-disposition") || "";
+    const match = /filename="([^"]+)"/.exec(cd);
+    const nome = match ? match[1] : `habitos-backup-${dataHojeIso()}.json`;
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    if (statusEl) {
+      statusEl.textContent = `Backup salvo: ${nome}`;
+      statusEl.hidden = false;
+    }
+    aviso("Backup baixado.");
+  } catch (e) {
+    aviso(e.message || "Falha ao gerar backup.", "erro");
+  }
+});
+
+$("#backup-restaurar")?.addEventListener("click", () => {
+  const input = $("#arquivo-backup");
+  if (input) input.click();
+});
+
+$("#arquivo-backup")?.addEventListener("change", async (ev) => {
+  const input = ev.target;
+  const arquivo = input.files?.[0];
+  if (!arquivo) return;
+  const statusEl = $("#backup-status");
+  try {
+    if (arquivo.size > 15 * 1024 * 1024) {
+      aviso("Arquivo acima do limite de 15 MB.", "erro");
+      return;
+    }
+    const texto = await arquivo.text();
+    let dados;
+    try {
+      dados = JSON.parse(texto);
+    } catch {
+      aviso("O arquivo selecionado não é um JSON válido.", "erro");
+      return;
+    }
+    if (
+      !dados ||
+      typeof dados !== "object" ||
+      (dados.formato && dados.formato !== "habitos-backup")
+    ) {
+      aviso("Este arquivo não é um backup do app Hábitos.", "erro");
+      return;
+    }
+    const nHab = Array.isArray(dados.habitos) ? dados.habitos.length : 0;
+    const nReg = Array.isArray(dados.registros) ? dados.registros.length : 0;
+    const nTr = Array.isArray(dados.treinos) ? dados.treinos.length : 0;
+    const ok = confirm(
+      `Restaurar backup com ${nHab} hábito(s), ${nReg} registro(s) e ${nTr} treino(s)?\nOs 3 hábitos fixos serão mesclados e dados já existentes não serão duplicados.`
+    );
+    if (!ok) return;
+
+    await comTrava(async () => {
+      const resp = await api("/api/backup/restore", {
+        method: "POST",
+        body: texto,
+      });
+      if (resp?.preferencias?.modo && window.Aparencia?.definirModo) {
+        window.Aparencia.definirModo(resp.preferencias.modo);
+      }
+      const res = resp?.resumo || {};
+      const msg = `Restaurado: ${res.habitos_mesclados || 0} hábito(s) mesclado(s), ${res.habitos_criados || 0} criado(s), ${res.registros_restaurados || 0} registro(s) e ${res.treinos_restaurados || 0} treino(s) adicionado(s).`;
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.hidden = false;
+      }
+      await carregarTudo();
+      estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
+      aviso("Backup restaurado.");
+    });
+  } finally {
+    input.value = "";
+  }
+});
+
 $("#exportar-habito").addEventListener("click", () => {
   const id = estado.statsHabito;
   if (!id) return;
@@ -2329,10 +2435,6 @@ $("#form-peso").addEventListener("submit", (ev) => {
     estado.progressoCarregada = false;
     renderAjustes();
   });
-});
-
-$("#importar").addEventListener("click", () => {
-  aviso("Importação de histórico (CSV) ainda não está disponível.");
 });
 
 $("#btn-toggle-eventos").addEventListener("click", (ev) => {
