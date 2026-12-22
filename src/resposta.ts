@@ -61,6 +61,8 @@ export interface Resultado {
   editarOriginal: boolean;
   /** Agua mantem os botoes 250/500 quando a resposta veio de um toque. */
   manterBotoesAgua?: boolean;
+  /** Pos-registro de agua: mostra so o botao +250 ml. */
+  manterBotaoAguaMais?: boolean;
   checkin: db.Checkin | null;
 }
 
@@ -268,16 +270,50 @@ async function confirmarSimples(
   c: db.Checkin,
   p: AplicarParams
 ): Promise<Resultado> {
-  const ok = await db.reivindicarCheckin(env, c.id, "SIM", p.via);
-  if (!ok) {
-    return erro(c, "ja_respondido", "Esse lembrete já foi respondido.", "já respondido");
+  const hab = await db.carregarHabito(env, c.habit_id);
+  const agora = p.agora ?? agoraSeg();
+  const partes = partesLocais(agora, env.TIMEZONE);
+
+  if (hab?.log_mode === "check") {
+    const ja = await db.eventoDoDia(env, c.habit_id, partes.data);
+    if (ja) {
+      await db.reivindicarCheckin(env, c.id, "SIM", p.via);
+      const h = horaLocal(ja.occurred_at, env.TIMEZONE);
+      return {
+        ok: true,
+        tipo: "simples",
+        texto: `? ${hab.label}\nJ? registrado hoje ?s ${h}.`,
+        toast: `j? registrado ?s ${h}`,
+        editarOriginal: true,
+        checkin: c,
+      };
+    }
+    const criado = await db.inserirEvento(env, {
+      habitId: c.habit_id,
+      valor: 1,
+      origem: p.via,
+      chave: `check:${c.habit_id}:${partes.data}`,
+    });
+    await db.reivindicarCheckin(env, c.id, "SIM", p.via);
+    const h = `${String(partes.hora).padStart(2,"0")}:${String(partes.minuto).padStart(2,"0")}`;
+    if (!criado) {
+      const ja2 = await db.eventoDoDia(env, c.habit_id, partes.data);
+      const hh = ja2 ? horaLocal(ja2.occurred_at, env.TIMEZONE) : h;
+      return { ok: true, tipo: "simples", texto: `? ${hab.label}\nJ? registrado hoje ?s ${hh}.`, toast: `j? registrado ?s ${hh}`, editarOriginal: true, checkin: c };
+    }
+    let texto = `? ${hab.label}\nRegistrado hoje ?s ${h}.`;
+    return { ok: true, tipo: "simples", texto, toast: "anotado", editarOriginal: true, checkin: c };
   }
 
-  const hab = await db.carregarHabito(env, c.habit_id);
+  const ok = await db.reivindicarCheckin(env, c.id, "SIM", p.via);
+  if (!ok) {
+    return erro(c, "ja_respondido", "Esse lembrete j? foi respondido.", "j? respondido");
+  }
+
   return {
     ok: true,
     tipo: "simples",
-    texto: `✅ ${hab?.label ?? c.habit_id} registrado.`,
+    texto: `? ${hab?.label ?? c.habit_id} registrado.`,
     toast: "anotado",
     editarOriginal: true,
     checkin: c,
@@ -288,6 +324,22 @@ async function confirmarSimples(
 // Agua (aditiva)
 // -----------------------------------------------------------------------------
 
+function guardAguaSegundos(env: Env): number {
+  const n = Number(env.WATER_TAP_GUARD_SECONDS ?? "60");
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 60;
+}
+
+function textoAguaConfirmado(ml: number, total: number, alvo: number, hora: string): string {
+  const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
+  const totalFmt = total.toLocaleString("pt-BR");
+  const alvoFmt = alvo.toLocaleString("pt-BR");
+  if (alvo > 0 && total >= alvo) {
+    return `? ${ml} ml registrado ?s ${hora} ? hoje ${totalFmt} / ${alvoFmt} ml (${pct}%)\nMeta batida. Quer registrar mais um copo?`;
+  }
+  const falta = Math.max(0, alvo - total);
+  return `? ${ml} ml registrado ?s ${hora} ? hoje ${totalFmt} / ${alvoFmt} ml (${pct}%) ? faltam ${falta.toLocaleString("pt-BR")} ml`;
+}
+
 async function agua(
   env: Env,
   c: db.Checkin,
@@ -296,10 +348,30 @@ async function agua(
   agora: number
 ): Promise<Resultado> {
   if (c.habit_id !== "water") {
-    return erro(c, "invalido", "Esse botão não vale para este lembrete.", "não vale", false);
+    return erro(c, "invalido", "Esse bot?o n?o vale para este lembrete.", "n?o vale", false);
   }
   if (ml !== 250 && ml !== 500) {
     return erro(c, "invalido", "250 ou 500?", "250 ou 500?", false);
+  }
+
+  const guarda = guardAguaSegundos(env);
+  const recente = await db.ultimoEventoRecente(env, c.habit_id, guarda, agora);
+  const partes = partesLocais(agora, env.TIMEZONE);
+  const alvo = Number(env.WATER_TARGET);
+
+  if (recente) {
+    const ha = Math.max(1, agora - recente.created_at);
+    const total = await db.totalHoje(env, c.habit_id, partes.data);
+    return {
+      ok: false,
+      tipo: "agua",
+      motivo: "ja_registrado",
+      texto: textoAguaConfirmado(recente.value, total, alvo, horaLocal(recente.created_at, env.TIMEZONE)),
+      toast: `j? registrado h? ${ha} s`,
+      editarOriginal: true,
+      manterBotaoAguaMais: true,
+      checkin: c,
+    };
   }
 
   const criado = await db.inserirEvento(env, {
@@ -309,32 +381,32 @@ async function agua(
     chave: `${p.chave}:agua`,
   });
   if (!criado) {
-    return erro(c, "ja_registrado", "Esse gole já tinha sido registrado.", "já registrado");
+    const total = await db.totalHoje(env, c.habit_id, partes.data);
+    return {
+      ok: false,
+      tipo: "agua",
+      motivo: "ja_registrado",
+      texto: textoAguaConfirmado(ml, total, alvo, partes.hora + ":" + String(partes.minuto).padStart(2, "0")),
+      toast: "j? registrado",
+      editarOriginal: true,
+      manterBotaoAguaMais: true,
+      checkin: c,
+    };
   }
 
   // Agua e aditiva: numa agua ja respondida isso e no-op.
   await db.reivindicarCheckin(env, c.id, "SIM", p.via);
 
-  const data = partesLocais(agora, env.TIMEZONE).data;
-  const total = await db.totalHoje(env, c.habit_id, data);
-  const alvo = Number(env.WATER_TARGET);
-  const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
-
-  let texto: string;
-  if (alvo > 0 && total >= alvo) {
-    texto = `🎉 Meta batida: ${total} ml de ${alvo}.\n\nAinda quer registrar mais?`;
-  } else {
-    const falta = alvo > 0 ? alvo - total : 0;
-    texto = `💧 +${ml} ml · hoje ${total} / ${alvo} ml (${pct}%)\nfaltam ${falta} ml`;
-  }
+  const total = await db.totalHoje(env, c.habit_id, partes.data);
+  const hora = `${String(partes.hora).padStart(2, "0")}:${String(partes.minuto).padStart(2, "0")}`;
 
   return {
     ok: true,
     tipo: "agua",
-    texto,
+    texto: textoAguaConfirmado(ml, total, alvo, hora),
     toast: `+${ml} ml`,
     editarOriginal: true,
-    manterBotoesAgua: true,
+    manterBotaoAguaMais: true,
     checkin: c,
   };
 }

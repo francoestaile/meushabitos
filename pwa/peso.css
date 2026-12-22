@@ -1,0 +1,142 @@
+/*
+ * peso.css - acompanhamento de peso (carregado sempre).
+ *
+ * Usa as variaveis do tema atual. O bloco Moderno troca para os tokens --m-*.
+ */
+
+.peso-form {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.peso-form input {
+  background: var(--cor-input-bg);
+  border: 3px solid var(--cor-pergaminho-borda);
+  color: var(--cor-texto);
+  font-variant-numeric: tabular-nums;
+  min-height: 44px;
+  padding: 8px 10px;
+  width: 110px;
+}
+
+.peso-form input[type="date"] { width: auto; }
+
+.peso-sugerido {
+  background: var(--cor-pergaminho-mancha);
+  border-left: 4px solid var(--cor-ocre);
+  font-size: 0.85rem;
+  padding: 8px 10px;
+}
+
+.peso-apoio { font-size: 0.78rem; }
+
+.peso-periodos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.peso-periodos .botao-fantasma {
+  border-radius: 999px;
+  min-height: 44px;
+}
+
+.peso-periodos .ativo {
+  background: var(--cor-madeira);
+  color: var(--cor-botao-texto);
+}
+
+.peso-svg {
+  display: block;
+  height: auto;
+  width: 100%;
+}
+
+.peso-grade { stroke: currentColor; stroke-width: 1; opacity: 0.16; }
+.peso-rotulo { fill: currentColor; font-size: 8px; opacity: 0.72; }
+.peso-media { fill: none; stroke: var(--cor-verde); stroke-width: 2.5; }
+.peso-ponto { fill: var(--cor-madeira); }
+.peso-alvo {
+  stroke: var(--cor-vermelho);
+  stroke-dasharray: 4 4;
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+
+.peso-tabela {
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  width: 100%;
+}
+
+.peso-tabela th,
+.peso-tabela td {
+  border-bottom: 1px solid var(--cor-pergaminho-borda);
+  padding: 6px 4px;
+  text-align: left;
+}
+
+.peso-tabela td:nth-child(2),
+.peso-tabela td:nth-child(3),
+.peso-tabela td:nth-child(4) {
+  font-variant-numeric: tabular-nums;
+}
+
+.peso-tabela .sem-pesagem td { color: var(--cor-texto-suave); }
+
+.peso-vazio {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 10px 0;
+}
+
+.peso-lista {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.peso-lista li {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* ------------------------------------------------------- skin Moderno */
+
+html[data-skin="moderno"] .peso-form input {
+  background: var(--m-campo);
+  border: 0;
+  border-radius: 12px;
+  color: var(--m-texto);
+  min-height: 44px;
+  padding: 10px 12px;
+}
+
+html[data-skin="moderno"] .peso-sugerido {
+  background: var(--m-acento-fraco);
+  border-left: 4px solid var(--m-acento);
+  border-radius: 8px;
+  color: var(--m-texto);
+}
+
+html[data-skin="moderno"] .peso-periodos .ativo {
+  background: var(--m-acento);
+  color: var(--m-no-acento);
+}
+
+html[data-skin="moderno"] .peso-media { stroke: var(--m-acento); }
+html[data-skin="moderno"] .peso-ponto { fill: var(--m-acento); }
+html[data-skin="moderno"] .peso-alvo { stroke: var(--m-erro); }
+
+html[data-skin="moderno"] .peso-tabela th,
+html[data-skin="moderno"] .peso-tabela td {
+  border-bottom: 1px solid var(--m-borda);
+}
+
+html[data-skin="moderno"] .peso-tabela .sem-pesagem td { color: var(--m-texto-2); }

@@ -1,4 +1,33 @@
-/* Gerado por tools/gerar_assets.py - nao editar a mao. */
+// ... existing code (outras variáveis se houver) ...
+
+/* --- TEMA NOVO: LIMPO (Substitui Skin Pixel/Clássica) --- */
+:root {
+  /* Fundos limpos - Tema Claro */
+  --bg-primary: #E4E9EE;
+  --bg-secondary: #F2F5F8;
+  
+  /* Acento definido */
+  --accent-color: #8A5A33;
+  
+  /* Fundo do rodapé (sem faixa marrom) */
+  --footer-bg: var(--bg-primary);
+
+  /* Elementos de interface limpa */
+  --border-color: #cbd5e0; 
+  --text-main: #131A22;
+  --text-muted: #64748b;
+}
+
+/* Tema Escuro (já deve existir, ajustando para não sobreescrever se tiver definidas abaixo) */
+[data-theme="dark"] {
+  --bg-primary: #131A22;
+  --bg-secondary: #1A242E;
+  --text-main: #F2F5F8; /* Converte o texto branco para o tom claro do fundo escuro */
+  --accent-color: #8A5A33;
+  --border-color: #2c3e50;
+}
+
+/* ... resto das variáveis globais ... *//* Gerado por tools/gerar_assets.py - nao editar a mao. */
 :root,
 :root[data-theme="original"] {
   --cor-pergaminho: #F5E6C8;
@@ -26,72 +55,7 @@
   --cor-nivel-2: #8fbe7a;
   --cor-nivel-3: #5f9650;
   --cor-nivel-4: #2f6b39;
-  --cor-neve: #8C6240;
   --cor-erro-borda: #7a281f;
 }
 
-:root[data-theme="sky"] {
-  --cor-pergaminho: #FFFFFF;
-  --cor-pergaminho-borda: #8EAAF0;
-  --cor-pergaminho-mancha: #EAF0FF;
-  --cor-madeira: #2A5CE6;
-  --cor-madeira-clara: #5B83EB;
-  --cor-sombra: #1E3F99;
-  --cor-texto: #16224A;
-  --cor-texto-suave: #3E5A8A;
-  --cor-verde: #2E8A57;
-  --cor-vermelho: #C24545;
-  --cor-ocre: #5B83EB;
-  --cor-botao-texto: #FFFFFF;
-  --cor-input-bg: #FFFFFF;
-  --cor-barra-alt: #6FAF8A;
-  --cor-botao-ultimo-hover: #4A73D9;
-  --cor-fundo-fade: rgba(255,255,255,0);
-  --cor-fundo-fade2: rgba(255,255,255,0);
-  --cor-sombra-rgba: rgba(30,63,153,.20);
-  --cor-sombra-rgba-leve: rgba(30,63,153,.10);
-  --cor-evento-fundo: #F3F7FF;
-  --cor-nivel-0: #dce6fb;
-  --cor-nivel-1: #b8cdf7;
-  --cor-nivel-2: #8eacf0;
-  --cor-nivel-3: #5b83eb;
-  --cor-nivel-4: #2a5ce6;
-  --cor-neve: #FFFFFF;
-  --cor-erro-borda: #7a2020;
-}
-
-:root[data-theme="blush"] {
-  --cor-pergaminho: #F7F9FC;
-  --cor-pergaminho-borda: #AAB8CC;
-  --cor-pergaminho-mancha: #EEF2F7;
-  --cor-madeira: #4250D8;
-  --cor-madeira-clara: #4096E4;
-  --cor-sombra: #2B348A;
-  --cor-texto: #23284A;
-  --cor-texto-suave: #4D5872;
-  --cor-verde: #2F9468;
-  --cor-vermelho: #C84A68;
-  --cor-ocre: #FDA5F0;
-  --cor-botao-texto: #FFFFFF;
-  --cor-input-bg: #FFFFFF;
-  --cor-barra-alt: #62B894;
-  --cor-botao-ultimo-hover: #F07EDC;
-  --cor-fundo-fade: rgba(255,255,255,0);
-  --cor-fundo-fade2: rgba(255,255,255,0);
-  --cor-sombra-rgba: rgba(43,52,138,.20);
-  --cor-sombra-rgba-leve: rgba(43,52,138,.10);
-  --cor-evento-fundo: #F0F4F8;
-  --cor-nivel-0: #e4eaf0;
-  --cor-nivel-1: #c7d6ea;
-  --cor-nivel-2: #96bce8;
-  --cor-nivel-3: #4096e4;
-  --cor-nivel-4: #4250d8;
-  --cor-neve: #FFFFFF;
-  --cor-erro-borda: #8a2840;
-}
-
-/* Pixel art sem borrar em telas de alta densidade. */
-img.pixel, canvas.pixel {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }

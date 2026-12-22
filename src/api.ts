@@ -9,17 +9,25 @@
 import type { Env } from "./env";
 import { json } from "./env";
 import { iguaisSeguro } from "./seguranca";
-import { epochDoSlot, partesLocais, agoraSeg } from "./tempo";
+import { epochDoSlot, horaLocal, partesLocais, agoraSeg } from "./tempo";
+import { novoId } from "./ids";
 import * as db from "./dados";
 import * as habitos from "./habitos";
 import * as lembretes from "./lembretes";
 import * as estatisticas from "./estatisticas";
+import * as treinos from "./treinos";
 import { executar } from "./scheduler";
 import * as resumo from "./resumo";
 import * as sessao from "./sessao";
 
 const MAX_NOTA = 500;
 const MAX_CHAVE = 120;
+
+/**
+ * Habitos que fazem parte do comportamento fixo do app: Agua e Corrida.
+ * Nao podem ser desativados nem excluidos (a UI tambem esconde as acoes).
+ */
+export const HABITOS_FIXOS = new Set(["water", "run_min"]);
 
 export async function api(req: Request, env: Env): Promise<Response> {
   const partes = new URL(req.url).pathname.split("/").filter(Boolean);
@@ -60,6 +68,17 @@ export async function api(req: Request, env: Env): Promise<Response> {
     if (req.method === "DELETE" && partes[2]) {
       return excluirHabito(env, decodeURIComponent(partes[2]));
     }
+  }
+
+  if (partes[1] === "treinos") {
+    if (req.method === "GET" && !partes[2]) return verTreinos(req, env);
+    if (req.method === "GET" && partes[2]) return verTreino(env, decodeURIComponent(partes[2]));
+    if (req.method === "POST" && !partes[2]) return criarTreino(req, env);
+  }
+
+  if (partes[1] === "peso") {
+    if (req.method === "GET" && !partes[2]) return verPeso(env);
+    if (req.method === "PUT" && partes[2] === "config") return configurarPeso(req, env);
   }
 
   if (partes[1] === "stats" && req.method === "GET") {
@@ -179,7 +198,7 @@ async function verHoje(req: Request, env: Env): Promise<Response> {
     habitos.progresso(env, data),
     env.DB.prepare(
       `select e.id, e.habit_id, h.label, h.unit, e.value,
-              e.occurred_at, e.session_id, e.note
+              e.occurred_at, e.session_id, e.note, e.resposta
          from event e
          join habit h on h.id = e.habit_id
         where e.local_date = ? and e.deleted_at is null
@@ -196,6 +215,7 @@ async function verHoje(req: Request, env: Env): Promise<Response> {
         occurred_at: number;
         session_id: string | null;
         note: string | null;
+        resposta: string | null;
       }>(),
   ]);
 
@@ -283,10 +303,11 @@ async function criarHabito(req: Request, env: Env): Promise<Response> {
   const periodo =
     typeof corpo.target_period === "string" ? corpo.target_period : "week";
   const modo = typeof corpo.target_mode === "string" ? corpo.target_mode : "days";
-  const emoji =
-    typeof corpo.emoji === "string" && corpo.emoji.trim()
-      ? corpo.emoji.trim().slice(0, 8)
-      : null;
+  const emojiBruto = typeof corpo.emoji === "string" ? corpo.emoji.trim() : "";
+  if (emojiBruto.length > 8) {
+    return json({ erro: "emoji precisa ter no máximo 8 caracteres" }, 400);
+  }
+  const emoji = emojiBruto || null;
   const logMode = habitos.normalizarLogMode(corpo.log_mode);
   const repPresets = habitos.normalizarRepPresets(corpo.rep_presets);
 
@@ -337,6 +358,12 @@ async function alterarHabito(
   if (!antes) return json({ erro: "habito inexistente" }, 404);
 
   const mexeuAtivo = typeof corpo.active === "boolean";
+  if (HABITOS_FIXOS.has(id) && mexeuAtivo && corpo.active === false) {
+    return json(
+      { erro: "Este hábito é fixo no app e não pode ser desativado." },
+      409
+    );
+  }
   const mexeuMeta = Object.prototype.hasOwnProperty.call(corpo, "meta");
   const mexeuLabel = typeof corpo.label === "string";
   const mexeuUnit = typeof corpo.unit === "string";
@@ -361,10 +388,28 @@ async function alterarHabito(
       }
       let emoji: string | null = antes.emoji;
       if (mexeuEmoji) {
-        emoji =
-          typeof corpo.emoji === "string" && corpo.emoji.trim()
-            ? corpo.emoji.trim().slice(0, 8)
-            : null;
+        const bruto = typeof corpo.emoji === "string" ? corpo.emoji.trim() : "";
+        if (bruto.length > 8) {
+          return json({ erro: "emoji precisa ter no máximo 8 caracteres" }, 400);
+        }
+        emoji = bruto || null;
+      }
+      if (antes.log_mode === "check" && mexeuLabel && label !== antes.label) {
+        const item = await habitos.substituirPergunta(
+          env,
+          id,
+          label,
+          mexeuAtivo ? Boolean(corpo.active) : true
+        );
+        // O novo habito herda o emoji da pergunta antiga; se a pessoa escolheu
+        // outro no mesmo envio, vale o escolhido.
+        if (mexeuEmoji) {
+          await env.DB.prepare("update habit set emoji = ? where id = ?")
+            .bind(emoji, item.id)
+            .run();
+          item.emoji = emoji;
+        }
+        return json({ ok: true, habito: item, substituido: true });
       }
       let valorPadrao = antes.default_value;
       if (mexeuDefault) {
@@ -434,6 +479,12 @@ async function excluirHabito(env: Env, id: string): Promise<Response> {
     .bind(id)
     .first<{ id: string; label: string; parent_id: string | null }>();
   if (!row) return json({ erro: "habito inexistente" }, 404);
+  if (HABITOS_FIXOS.has(id)) {
+    return json(
+      { erro: "Este hábito é fixo no app e não pode ser excluído." },
+      409
+    );
+  }
   if (row.parent_id) {
     return json(
       { erro: "Não é possível excluir um componente de par. Desative o hábito principal." },
@@ -497,6 +548,7 @@ interface CorpoLembrete {
   ativo?: unknown;
   faixa?: unknown;
   slot?: unknown;
+  slots?: unknown;
 }
 
 async function alterarLembretes(
@@ -514,8 +566,9 @@ async function alterarLembretes(
   const temAtivo = typeof corpo.ativo === "boolean";
   const temFaixa = typeof corpo.faixa === "string" && corpo.faixa.trim().length > 0;
   const temSlot = typeof corpo.slot === "string" && corpo.slot.trim().length > 0;
-  if ([temAtivo, temFaixa, temSlot].filter(Boolean).length !== 1) {
-    return json({ erro: "envie apenas ativo, faixa ou slot" }, 400);
+  const temSlots = Array.isArray(corpo.slots);
+  if ([temAtivo, temFaixa, temSlot, temSlots].filter(Boolean).length !== 1) {
+    return json({ erro: "envie apenas ativo, slots, faixa ou slot" }, 400);
   }
 
   try {
@@ -525,6 +578,11 @@ async function alterarLembretes(
     }
     if (temFaixa) {
       const r = await lembretes.definirFaixa(env, habitId, corpo.faixa as string);
+      return json({ ok: true, ...r });
+    }
+    if (temSlots) {
+      const slots = (corpo.slots as unknown[]).filter((s): s is string => typeof s === "string");
+      const r = await lembretes.definirSlots(env, habitId, slots);
       return json({ ok: true, ...r });
     }
     const r = await lembretes.definirHorario(env, habitId, corpo.slot as string);
@@ -543,6 +601,264 @@ function diasDaQuery(req: Request, padrao: number): number | null {
   return n;
 }
 
+async function verTreinos(req: Request, env: Env): Promise<Response> {
+  const dias = diasDaQuery(req, 365);
+  if (dias === null) return json({ erro: "days precisa ser 1..3650" }, 400);
+  return json({ treinos: await treinos.listar(env, dias) });
+}
+
+async function verTreino(env: Env, id: string): Promise<Response> {
+  const treino = await treinos.obter(env, id);
+  if (!treino) return json({ erro: "treino inexistente" }, 404);
+  return json({ treino });
+}
+
+async function criarTreino(req: Request, env: Env): Promise<Response> {
+  let corpo: treinos.EntradaTreino;
+  try {
+    corpo = await req.json<treinos.EntradaTreino>();
+  } catch {
+    return json({ erro: "json invalido" }, 400);
+  }
+
+  try {
+    const treino = await treinos.criar(env, corpo);
+    return json({ ok: true, treino }, 201);
+  } catch (e) {
+    if (!(e instanceof treinos.ErroTreino)) throw e;
+    return json({ erro: e.message }, 400);
+  }
+}
+
+interface LeituraPeso {
+  data: string;
+  hora: number;
+  valor: number;
+  occurred_at: number;
+}
+
+interface EstadoPeso {
+  ativo: boolean;
+  habito_id: string | null;
+  label: string | null;
+  alvo: number | null;
+  dia_sugerido: number | null;
+  horario: string;
+  lembrete: boolean;
+  leituras: LeituraPeso[];
+}
+
+/** Configuracao + serie efetiva (uma leitura por dia: a ultima vale). */
+async function estadoPeso(env: Env): Promise<EstadoPeso> {
+  const hab = await env.DB.prepare(
+    `select id, label, active, target_value, weigh_weekday
+       from habit
+      where kind = 'medida' and (alias = 'peso' or label like 'Peso%')
+      order by case when alias = 'peso' then 0 else 1 end, sort_order
+      limit 1`
+  ).first<{
+    id: string;
+    label: string;
+    active: number;
+    target_value: number | null;
+    weigh_weekday: number | null;
+  }>();
+
+  if (!hab) {
+    return {
+      ativo: false,
+      habito_id: null,
+      label: null,
+      alvo: null,
+      dia_sugerido: null,
+      horario: "07:30",
+      lembrete: false,
+      leituras: [],
+    };
+  }
+
+  const [lembrete, leituras] = await Promise.all([
+    env.DB.prepare(
+      "select slot, active from reminder where habit_id = ? order by active desc, slot limit 1"
+    )
+      .bind(hab.id)
+      .first<{ slot: string; active: number }>(),
+    env.DB.prepare(
+      `select local_date as data, local_hour as hora, value as valor, occurred_at
+         from event
+        where habit_id = ? and deleted_at is null
+        order by occurred_at`
+    )
+      .bind(hab.id)
+      .all<LeituraPeso>(),
+  ]);
+
+  // A consulta vem em ordem crescente: a ultima do dia sobrescreve.
+  const porDia = new Map<string, LeituraPeso>();
+  for (const l of leituras.results) porDia.set(l.data, l);
+
+  return {
+    ativo: Boolean(hab.active),
+    habito_id: hab.id,
+    label: hab.label,
+    alvo: hab.target_value,
+    dia_sugerido: hab.weigh_weekday,
+    horario: lembrete?.slot ?? "07:30",
+    lembrete: Boolean(lembrete?.active),
+    leituras: [...porDia.values()].sort((a, b) => a.data.localeCompare(b.data)),
+  };
+}
+
+async function verPeso(env: Env): Promise<Response> {
+  return json(await estadoPeso(env));
+}
+
+interface CorpoPeso {
+  ativo?: unknown;
+  dia_semana?: unknown;
+  horario?: unknown;
+  lembrete?: unknown;
+  alvo?: unknown;
+}
+
+async function configurarPeso(req: Request, env: Env): Promise<Response> {
+  let corpo: CorpoPeso;
+  try {
+    corpo = await req.json<CorpoPeso>();
+  } catch {
+    return json({ erro: "json invalido" }, 400);
+  }
+
+  const ativo = typeof corpo.ativo === "boolean" ? corpo.ativo : undefined;
+  const lembrete = typeof corpo.lembrete === "boolean" ? corpo.lembrete : undefined;
+
+  let dia: number | null | undefined;
+  if (corpo.dia_semana !== undefined) {
+    if (corpo.dia_semana === null || corpo.dia_semana === "") {
+      dia = null;
+    } else {
+      const n = Number(corpo.dia_semana);
+      if (!Number.isInteger(n) || n < 1 || n > 7) {
+        return json({ erro: "dia_semana precisa ser 1..7 ou vazio" }, 400);
+      }
+      dia = n;
+    }
+  }
+
+  let horario: string | undefined;
+  if (corpo.horario !== undefined) {
+    horario = String(corpo.horario);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(horario)) {
+      return json({ erro: "horario precisa ser HH:MM" }, 400);
+    }
+  }
+
+  let alvo: number | null | undefined;
+  if (corpo.alvo !== undefined) {
+    if (corpo.alvo === null || corpo.alvo === "") {
+      alvo = null;
+    } else {
+      const n = Number(corpo.alvo);
+      if (!Number.isFinite(n) || n < 20 || n > 400) {
+        return json({ erro: "o peso-alvo precisa ficar entre 20 e 400 kg" }, 400);
+      }
+      alvo = Math.round(n * 10) / 10;
+    }
+  }
+
+  let hab = await env.DB.prepare(
+    `select id from habit
+      where kind = 'medida' and (alias = 'peso' or label like 'Peso%')
+      limit 1`
+  ).first<{ id: string }>();
+
+  if (!hab && ativo !== false) {
+    let alias = "peso";
+    for (let i = 2; i <= 5; i++) {
+      const ocupado = await env.DB.prepare("select id from habit where alias = ?")
+        .bind(alias)
+        .first();
+      if (!ocupado) break;
+      alias = `peso_${i}`;
+    }
+    const criado = await habitos.criar(env, {
+      label: "Peso",
+      unit: "kg",
+      alias,
+      emoji: "⚖️",
+      kind: "medida",
+      logMode: "value",
+    });
+    hab = { id: criado.id };
+  }
+
+  if (!hab) return json(await estadoPeso(env));
+
+  if (ativo !== undefined) await habitos.definirAtivo(env, hab.id, ativo);
+  if (alvo !== undefined) {
+    await env.DB.prepare("update habit set target_value = ? where id = ?")
+      .bind(alvo, hab.id)
+      .run();
+  }
+  if (dia !== undefined) {
+    await env.DB.prepare("update habit set weigh_weekday = ? where id = ?")
+      .bind(dia, hab.id)
+      .run();
+  }
+
+  if (dia !== undefined || horario !== undefined || lembrete !== undefined) {
+    const linha = await env.DB.prepare(
+      "select id, slot, active from reminder where habit_id = ? order by active desc, slot limit 1"
+    )
+      .bind(hab.id)
+      .first<{ id: string; slot: string; active: number }>();
+    const cfgHab = await env.DB.prepare("select weigh_weekday from habit where id = ?")
+      .bind(hab.id)
+      .first<{ weigh_weekday: number | null }>();
+    const diaFinal = cfgHab?.weigh_weekday ?? null;
+    const horaFinal = horario ?? linha?.slot ?? "07:30";
+    const ligar = lembrete !== undefined ? lembrete : Boolean(linha?.active);
+
+    if (ligar && diaFinal) {
+      const existente = await env.DB.prepare(
+        "select id from reminder where habit_id = ? and slot = ?"
+      )
+        .bind(hab.id, horaFinal)
+        .first<{ id: string }>();
+      // Um lembrete ativo por vez; historico (checkin/reminder_log) fica.
+      await env.DB.prepare("update reminder set active = 0 where habit_id = ?")
+        .bind(hab.id)
+        .run();
+      if (existente) {
+        await env.DB.prepare("update reminder set active = 1, weekdays = ? where id = ?")
+          .bind(String(diaFinal), existente.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `insert into reminder
+             (id, habit_id, prompt, slot, weekdays, kind, follow_up_minutes,
+              cooldown_minutes, max_skips, active)
+           values (?, ?, ?, ?, ?, 'simple', null, 45, 0, 1)`
+        )
+          .bind(
+            novoId("rem"),
+            hab.id,
+            "Dia de registrar o peso? Responda com o valor em kg, por exemplo 82,4.",
+            horaFinal,
+            String(diaFinal)
+          )
+          .run();
+      }
+    } else {
+      await env.DB.prepare("update reminder set active = 0 where habit_id = ?")
+        .bind(hab.id)
+        .run();
+    }
+  }
+
+  return json(await estadoPeso(env));
+}
+
 async function verStats(req: Request, env: Env): Promise<Response> {
   const dias = diasDaQuery(req, 365);
   if (dias === null) return json({ erro: "days precisa ser 1..3650" }, 400);
@@ -559,18 +875,24 @@ async function exportarCsv(req: Request, env: Env): Promise<Response> {
   const dias = diasDaQuery(req, 365);
   if (dias === null) return json({ erro: "days precisa ser 1..3650" }, 400);
 
-  const data = new URL(req.url).searchParams.get("date") ?? undefined;
+  const params = new URL(req.url).searchParams;
+  const data = params.get("date") ?? undefined;
   if (data !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(data)) {
     return json({ erro: "date precisa ser YYYY-MM-DD" }, 400);
   }
+  const habitId = params.get("habit") ?? undefined;
+  if (habitId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(habitId)) {
+    return json({ erro: "habit invalido" }, 400);
+  }
 
-  const csv = await estatisticas.csv(env, dias, data);
+  const csv = await estatisticas.csv(env, dias, data, habitId);
   const hoje = data ?? partesLocais(agoraSeg(), env.TIMEZONE).data;
+  const nome = habitId ? `historico-${habitId}-${hoje}` : `habitos-${hoje}`;
   return new Response("\uFEFF" + csv, {
     status: 200,
     headers: {
       "content-type": "text/csv; charset=utf-8",
-      "content-disposition": `attachment; filename="habitos-${hoje}.csv"`,
+      "content-disposition": `attachment; filename="${nome}.csv"`,
       "cache-control": "no-store",
     },
   });
@@ -583,6 +905,7 @@ interface CorpoEvento {
   session_id?: unknown;
   idempotency_key?: unknown;
   note?: unknown;
+  resposta?: unknown;
 }
 
 async function criarEvento(req: Request, env: Env): Promise<Response> {
@@ -602,6 +925,18 @@ async function criarEvento(req: Request, env: Env): Promise<Response> {
 
   const habito = await db.carregarHabito(env, habitId);
   if (!habito) return json({ erro: `habito desconhecido: ${habitId}` }, 400);
+
+  if (habito.kind === "medida" && (valor < 20 || valor > 400)) {
+    return json({ erro: "o peso precisa ficar entre 20 e 400 kg" }, 400);
+  }
+
+  let resposta: string | null = null;
+  if (corpo.resposta !== undefined) {
+    if (habito.log_mode !== "check" || corpo.resposta !== "nao") {
+      return json({ erro: "resposta so aceita 'nao' em pergunta sim/nao" }, 400);
+    }
+    resposta = "nao";
+  }
 
   let ocorrido = Math.floor(Date.now() / 1000);
   if (corpo.occurred_at !== undefined) {
@@ -632,6 +967,26 @@ async function criarEvento(req: Request, env: Env): Promise<Response> {
       ? corpo.session_id
       : null;
 
+  if (habito.log_mode === "check") {
+    const dia = partesLocais(ocorrido, env.TIMEZONE).data;
+    const ja = await db.eventoDoDia(env, habitId, dia);
+    if (ja) {
+      const h = horaLocal(ja.occurred_at, env.TIMEZONE);
+      return json({ erro: `já registrado hoje às ${h}`, ja_registrado: true, hora: h, event_id: ja.id }, 409);
+    }
+  }
+
+  if (habitId === "water") {
+    const guarda = Number(env.WATER_TAP_GUARD_SECONDS ?? "60");
+    const janela = Number.isFinite(guarda) && guarda >= 0 ? Math.floor(guarda) : 60;
+    const agora = Math.floor(Date.now() / 1000);
+    const recente = await db.ultimoEventoRecente(env, "water", janela, agora);
+    if (recente) {
+      const ha = Math.max(1, agora - recente.created_at);
+      return json({ erro: `já registrado há ${ha} s`, guardado: true, segundos: ha }, 409);
+    }
+  }
+
   const id = await db.inserirEvento(env, {
     habitId,
     valor,
@@ -640,6 +995,7 @@ async function criarEvento(req: Request, env: Env): Promise<Response> {
     chave,
     sessaoId: sessao,
     nota,
+    resposta,
   });
 
   if (!id) return json({ duplicado: true, idempotency_key: chave }, 200);
@@ -680,14 +1036,25 @@ async function alterarEvento(
   env: Env,
   id: string
 ): Promise<Response> {
-  let corpo: { deleted?: unknown };
+  let corpo: { deleted?: unknown; value?: unknown };
   try {
-    corpo = await req.json<{ deleted?: unknown }>();
+    corpo = await req.json<{ deleted?: unknown; value?: unknown }>();
   } catch {
     return json({ erro: "json invalido" }, 400);
   }
+
+  if (corpo.value !== undefined) {
+    const valor = Number(corpo.value);
+    if (!Number.isFinite(valor) || valor <= 0) {
+      return json({ erro: "value precisa ser numero > 0" }, 400);
+    }
+    const mudou = await db.alterarValorEvento(env, id, valor);
+    if (!mudou) return json({ erro: "evento inexistente ou apagado" }, 404);
+    return json({ ok: true, id, value: valor });
+  }
+
   if (typeof corpo.deleted !== "boolean") {
-    return json({ erro: "deleted precisa ser true ou false" }, 400);
+    return json({ erro: "deleted precisa ser true ou false (ou envie value)" }, 400);
   }
 
   const mudou = corpo.deleted

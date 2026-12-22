@@ -3,22 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#5C3A21" />
+    <meta name="theme-color" content="#E4E9EE" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="color-scheme" content="dark light" />
+    <script src="/skin-boot.js"></script>
     <title>Hábitos</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/assets/favicon.png" />
     <link rel="apple-touch-icon" href="/assets/icone_192.png" />
-    <link rel="stylesheet" href="/styles/theme.css" />
     <link rel="stylesheet" href="/styles/app.css" />
-    <link rel="stylesheet" href="/pixel-snow.css" />
+    <link rel="stylesheet" href="/peso.css" />
   </head>
   <body>
-    <div id="pixel-snow" class="pixel-snow-container" aria-hidden="true"></div>
     <div id="login" class="tela-login" hidden>
       <form id="form-login" class="cartao-login" autocomplete="on">
-        <img class="pixel" src="/assets/personagem_urso.png" alt="" width="136" height="128" />
+        <img class="logo-login" src="/assets/icone_192.png" alt="Logo Hábitos" width="96" height="96" />
         <h1>Hábitos</h1>
         <p class="suave">Entre com o token do app. Ele fica guardado só no cookie.</p>
         <label class="campo">
@@ -37,26 +37,26 @@
           <p id="subtitulo" class="suave"></p>
         </div>
         <div class="topo-acoes">
-          <button id="tema" class="botao-fantasma tema-btn" type="button" title="Mudar paleta" aria-label="Mudar paleta de cores">
-            <span class="tema-swatch" aria-hidden="true"></span>
-          </button>
           <button id="atualizar" class="botao-fantasma" type="button" title="Atualizar">↻</button>
           <button id="sair" class="botao-fantasma" type="button">Sair</button>
         </div>
       </header>
 
       <nav class="abas" role="tablist" aria-label="Seções">
-        <button type="button" role="tab" data-aba="hoje" aria-selected="true">Hoje</button>
-        <button type="button" role="tab" data-aba="semana" aria-selected="false">Semana</button>
-        <button type="button" role="tab" data-aba="progresso" aria-selected="false">Progresso</button>
-        <button type="button" role="tab" data-aba="ajustes" aria-selected="false">Ajustes</button>
+        <button type="button" role="tab" data-aba="hoje" aria-selected="true"><span class="emoji-aba" aria-hidden="true">☀️</span>Hoje</button>
+        <button type="button" role="tab" data-aba="semana" aria-selected="false"><span class="emoji-aba" aria-hidden="true">📅</span>Semana</button>
+        <button type="button" role="tab" data-aba="progresso" aria-selected="false"><span class="emoji-aba" aria-hidden="true">📊</span>Progresso</button>
+        <button type="button" role="tab" data-aba="ajustes" aria-selected="false"><span class="emoji-aba" aria-hidden="true">⚙️</span>Ajustes</button>
       </nav>
 
       <main>
         <section id="aba-hoje" class="aba">
           <div id="cartoes" class="cartoes"></div>
-          <h2 class="titulo-secao">Registros de hoje</h2>
-          <ul id="eventos" class="eventos"></ul>
+          <h2 class="titulo-secao">
+            Registros de hoje
+            <button class="botao-fantasma dica-toggle" id="btn-toggle-eventos" type="button" aria-expanded="false">▸</button>
+          </h2>
+          <ul id="eventos" class="eventos" hidden></ul>
         </section>
 
         <section id="aba-semana" class="aba" hidden>
@@ -65,22 +65,64 @@
 
         <section id="aba-progresso" class="aba" hidden>
           <div class="progresso-topo">
+            <span id="preview-habito" class="emoji" aria-hidden="true">🎯</span>
             <label class="campo compacto">
               <span>Hábito</span>
               <select id="seletor-habito"></select>
             </label>
-            <button id="exportar" class="botao" type="button">Exportar CSV</button>
+            <button id="exportar-habito" class="botao" type="button" disabled>Exportar histórico</button>
+            <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-exportar" type="button" aria-expanded="false">?</button>
           </div>
+          <p class="suave dica" id="explicacao-exportar" hidden>Exporta apenas o hábito selecionado, de todo o período.</p>
           <div id="stats-habito" class="stats"></div>
           <div id="heatmap" class="heatmap"></div>
-          <p class="suave dica">
-            Cada quadradinho é um dia do último ano. Toque para ver os registros.
+          <p class="suave dica" id="dica-progresso" hidden>
+            Cada quadradinho é um dia. Toque para ver os registros.
           </p>
+          <button class="botao-fantasma dica-toggle" id="btn-toggle-dica-treino" type="button" aria-expanded="false">?</button>
           <div id="dia-detalhe"></div>
+          <div id="skin-toggles" class="skin-toggles"></div>
         </section>
 
         <section id="aba-ajustes" class="aba" hidden>
-          <h2 class="titulo-secao">Hábitos</h2>
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">🎨</span>Aparência</h2>
+          <div class="form-gestao bloco-aparencia">
+            <fieldset class="grupo-radio" id="grupo-modo">
+              <legend>Modo</legend>
+              <label><input type="radio" name="modo" value="auto" /> Automático</label>
+              <label><input type="radio" name="modo" value="claro" /> Claro</label>
+              <label><input type="radio" name="modo" value="escuro" /> Escuro</label>
+            </fieldset>
+          </div>
+
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">❓</span>Fiz ou Não Fiz?</h2>
+          <ul id="habitos-check-lista" class="gestao"></ul>
+          <form id="form-check" class="form-gestao">
+            <input type="hidden" name="id" value="" />
+            <label class="campo compacto">
+              <span>Pergunta</span>
+              <input name="label" required maxlength="40" placeholder="Ex.: Tomei o remédio hoje?" />
+            </label>
+            <label class="campo compacto">
+              <span>Ativo</span>
+              <select name="active">
+                <option value="1">Sim</option>
+                <option value="0">Não</option>
+              </select>
+            </label>
+            <label class="campo compacto">
+              <span>Emoji (opcional)</span>
+              <input name="emoji" maxlength="8" placeholder="❓" />
+            </label>
+            <div class="acoes-form">
+              <button class="botao" type="submit" id="btn-salvar-check">Salvar pergunta</button>
+              <button class="botao-fantasma" type="button" id="cancelar-edicao-check" hidden>Cancelar</button>
+            </div>
+            <p class="suave dica">Alterar o texto cria uma <strong>nova pergunta</strong> e preserva o histórico da anterior. Para só pausar, use “desativar”.</p>
+          </form>
+
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">🎯</span>Adicionar hábitos <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-quant" type="button" aria-expanded="false">?</button></h2>
+          <p class="suave dica" id="explicacao-quant" hidden>Para medir quantidade (minutos, páginas, ml...) ou séries/repetições.</p>
           <ul id="habitos-lista" class="gestao"></ul>
 
           <h2 class="titulo-secao" id="titulo-form-habito">Novo hábito</h2>
@@ -92,71 +134,123 @@
             </label>
             <label class="campo compacto">
               <span>Unidade</span>
-              <input name="unit" required maxlength="12" list="unidades" placeholder="min, km, repetições..." />
-              <datalist id="unidades">
-                <option value="min"></option>
-                <option value="km"></option>
-                <option value="páginas"></option>
-                <option value="ml"></option>
-                <option value="vezes"></option>
-                <option value="repetições"></option>
-                <option value="séries"></option>
-                <option value="unidade"></option>
-              </datalist>
-            </label>
-            <label class="campo compacto">
-              <span>Valor padrão do registro</span>
-              <input name="default_value" type="number" min="0" step="any" inputmode="decimal" placeholder="20" />
-            </label>
-            <label class="campo compacto">
-              <span>Modo de registro</span>
-              <select name="log_mode">
-                <option value="value">Valor normal</option>
-                <option value="set">Por série (cada toque = 1 série)</option>
+              <select name="unit" id="unit-select" required>
+                <option value="min">min</option>
+                <option value="km">km</option>
+                <option value="páginas">páginas</option>
+                <option value="ml">ml</option>
+                <option value="vezes">vezes</option>
+                <option value="repetições">repetições</option>
+                <option value="séries">séries</option>
+                <option value="unidade">unidade</option>
               </select>
             </label>
+            <label class="campo compacto">
+              <span id="label-default-value">Quantidade</span>
+              <input name="default_value" id="input-default-value" type="number" min="0" step="any" inputmode="decimal" placeholder="1" />
+            </label>
             <label class="campo compacto" id="campo-rep-presets">
-              <span>Botões de repetição (por série)</span>
-              <input name="rep_presets" placeholder="10, 12, 15, 20" />
+              <span>Mostrar botão para repetir último valor</span>
+              <select name="rep_repeat">
+                <option value="1">Sim</option>
+                <option value="0">Não</option>
+              </select>
             </label>
             <label class="campo compacto">
               <span>Tipo de meta</span>
-              <select name="meta_tipo">
-                <option value="days">Vezes por semana</option>
-                <option value="sum_day">Por dia (soma)</option>
-                <option value="sum_week">Por semana (soma)</option>
-                <option value="sessions">Sessões por semana</option>
-                <option value="none">Sem meta</option>
+              <select name="meta_tipo" id="meta-tipo">
+                <option value="none">Sem meta (apenas registrar quando fizer)</option>
+                <option value="sum_day">Meta diária (somar até bater o valor no dia)</option>
+                <option value="sum_week">Meta semanal (somar até bater o valor na semana)</option>
+                <option value="days">Frequência na semana (quantos dias fazer)</option>
+                <option value="sessions">Sessões na semana (quantos treinos completos)</option>
               </select>
             </label>
-            <label class="campo compacto">
+            <label class="campo compacto" id="campo-meta-valor">
               <span>Valor da meta</span>
-              <input name="meta" type="number" min="0" step="any" inputmode="decimal" placeholder="3" />
+              <input name="meta" id="input-meta-valor" type="number" min="0" step="any" inputmode="decimal" placeholder="3" />
             </label>
             <label class="campo compacto">
               <span>Emoji (opcional)</span>
-              <input name="emoji" maxlength="8" placeholder="🧘" />
+              <input name="emoji" maxlength="8" placeholder="🙂" />
             </label>
             <div class="acoes-form">
               <button class="botao" type="submit" id="btn-salvar-habito">Criar hábito</button>
               <button class="botao-fantasma" type="button" id="cancelar-edicao-habito" hidden>Cancelar</button>
             </div>
-            <p class="suave dica">Por série: cada toque registra 1 série com as repetições escolhidas; meta "Vezes por semana" conta dias com pelo menos 1 série. O apelido dos comandos é gerado do nome.</p>
+            <p class="suave dica">A unidade define o modo: “repetições/séries” vira registro por série. O apelido dos comandos é gerado do nome.</p>
           </form>
 
-          <h2 class="titulo-secao">Lembretes</h2>
-          <p class="suave dica">
-            Mesmas regras do bot: faixa <code>07:00-21:00/60</code> ou horário único
-            <code>11:30</code>. Um hábito com vários horários só aceita faixa.
-          </p>
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">⚖️</span>Peso
+            <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-peso" type="button" aria-expanded="false">?</button>
+          </h2>
+          <p class="suave dica" id="explicacao-peso" hidden>Pesar-se no mesmo dia, de manhã e em condições parecidas ajuda a comparar semanas. O app destaca a média semanal porque o peso varia naturally de um dia para o outro.</p>
+          <form id="form-peso" class="form-gestao">
+            <label class="campo compacto">
+              <span>Acompanhar peso</span>
+              <select name="ativo"><option value="1">Sim</option><option value="0">Não</option></select>
+            </label>
+            <label class="campo compacto">
+              <span>Dia sugerido</span>
+              <select name="dia_semana">
+                <option value="">Sem dia fixo</option>
+                <option value="1">Segunda</option>
+                <option value="2">Terça</option>
+                <option value="3">Quarta</option>
+                <option value="4">Quinta</option>
+                <option value="5">Sexta</option>
+                <option value="6">Sábado</option>
+                <option value="7">Domingo</option>
+              </select>
+            </label>
+            <label class="campo compacto">
+              <span>Lembrete semanal</span>
+              <select name="lembrete"><option value="1">Ligado</option><option value="0">Desligado</option></select>
+            </label>
+            <label class="campo compacto">
+              <span>Horário</span>
+              <input name="horario" type="time" value="07:30" />
+            </label>
+            <label class="campo compacto">
+              <span>Peso-alvo (kg, opcional)</span>
+              <input name="alvo" type="text" inputmode="decimal" placeholder="ex.: 78,0" />
+            </label>
+            <div class="acoes-form">
+              <button class="botao" type="submit">Salvar peso</button>
+            </div>
+          </form>
+
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">⏰</span>Lembretes</h2>
+          <div class="lembrete-selecao">
+            <label class="campo compacto" for="seletor-lembrete-habito">
+              <span>Hábito</span>
+              <select id="seletor-lembrete-habito"></select>
+            </label>
+            <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-lembretes" type="button" aria-expanded="false">?</button>
+          </div>
+          <p class="suave dica" id="explicacao-lembretes" hidden>Toque nos horários para ligar/desligar. Para hábitos com mais de um horário, selecione vários.</p>
           <ul id="lembretes" class="gestao"></ul>
+
+          <h2 class="titulo-secao"><span class="emoji-titulo" aria-hidden="true">💾</span>Backup
+            <button class="botao-fantasma dica-toggle" id="btn-toggle-explicacao-backup" type="button" aria-expanded="false">?</button>
+          </h2>
+          <p class="suave dica" id="explicacao-backup" hidden>Exporta e importa todos os hábitos de todo o período.</p>
+          <div class="acoes">
+            <button id="exportar" class="botao" type="button">Exportar Histórico (CSV)</button>
+            <button id="importar" class="botao-fantasma" type="button">Importar Histórico (CSV)</button>
+          </div>
         </section>
       </main>
 
       <div id="aviso" class="aviso" role="status" hidden></div>
     </div>
 
-    <script src="/pixel-snow.js" defer></script>
+    <dialog id="retomar-treino" class="dialogo-treino" aria-labelledby="retomar-titulo">
+      <div id="retomar-conteudo"></div>
+    </dialog>
+
+    <script src="/monitor.js"></script>
     <script src="/app.js" type="module"></script>
+    <script src="/aparencia-ui.js" defer></script>
   </body>
 </html>

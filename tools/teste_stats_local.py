@@ -188,6 +188,13 @@ def main():
         linhas_teste = [l for l in linhas[1:] if fim_s in l or dia2_s in l or dia3_s in l]
         conferir("tem eventos no periodo", len(linhas_teste) >= 3, True)
 
+        status, tipo, bruto = req(
+            "GET", f"/api/export.csv?days=7&date={fim_s}&habit=water", token=token, accept_json=False
+        )
+        conferir("export por habito", status, 200)
+        linhas_h = [l for l in bruto.decode("utf-8-sig").splitlines() if l.strip()]
+        conferir("so o habito selecionado", len(linhas_h) > 1 and all("gua" in l for l in linhas_h[1:]), True)
+
     finally:
         print("\n-- limpando")
         d1_sql(

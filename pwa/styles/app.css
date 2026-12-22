@@ -303,6 +303,8 @@ code {
   margin-top: 12px;
 }
 
+.rodape-acoes { margin-top: 10px; }
+
 .botao {
   background: var(--cor-madeira);
   border: 3px solid var(--cor-sombra);
@@ -379,8 +381,11 @@ body.ocupado button { cursor: progress; }
 /* --------------------------------------------------------------- registros */
 
 .titulo-secao {
+  align-items: center;
+  display: flex;
   font-family: var(--font-pixel);
   font-size: 0.95rem;
+  gap: 8px;
   margin: 22px 0 10px;
   background: var(--cor-pergaminho-mancha);
   border: 3px solid var(--cor-pergaminho-borda);
@@ -528,11 +533,65 @@ body.ocupado button { cursor: progress; }
 
 .heatmap-grade {
   display: grid;
-  gap: 3px;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(7, 14px);
-  width: max-content;
+  gap: 6px;
 }
+
+.heatmap-grade.mensal {
+  grid-auto-flow: row;
+  grid-auto-rows: 40px;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: none;
+  width: 100%;
+}
+.heatmap-grade.mensal .dia {
+  border-radius: 8px;
+  height: 40px;
+  width: auto;
+}
+.heatmap-grade.mensal .dia::before {
+  content: attr(data-dia);
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cor-texto-suave);
+  line-height: 40px;
+}
+
+.cal-semana {
+  display: grid;
+  font-size: 0.66rem;
+  grid-template-columns: repeat(7, 1fr);
+  margin: 6px 0 4px;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* Visao anual: 12 meses compactos, tudo na largura do card. */
+.ano-cal {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+}
+
+.mes-cal { display: grid; gap: 4px; min-width: 0; }
+
+.mes-titulo {
+  font-family: var(--font-pixel);
+  font-size: 0.72rem;
+  margin: 0;
+  text-transform: capitalize;
+}
+
+.heatmap-grade.mini {
+  gap: 2px;
+  grid-auto-flow: row;
+  grid-auto-rows: 11px;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: none;
+  width: 100%;
+}
+
+.heatmap-grade.mini .dia { height: 11px; width: auto; }
 
 .dia {
   border: 1px solid var(--cor-sombra-rgba-leve);
@@ -578,6 +637,35 @@ button.dia:focus-visible { outline: 2px solid var(--cor-madeira); outline-offset
 
 .linha-form { display: flex; gap: 8px; grid-column: 1 / -1; }
 .linha-form input { flex: 1; }
+
+.lembrete-card { grid-template-columns: 1fr; }
+.lembrete-card .acoes-linha { justify-self: start; }
+.lembrete-selecao { align-items: end; display: flex; gap: 8px; justify-content: space-between; margin-bottom: 10px; }
+.grade-horas { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
+.hora-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--cor-pergaminho-mancha);
+  border: 3px solid var(--cor-madeira);
+  box-shadow: 2px 2px 0 0 var(--cor-madeira-escura);
+  color: var(--cor-madeira);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  min-width: 64px;
+  padding: 8px 10px;
+  text-align: center;
+}
+.hora-btn:hover { filter: brightness(0.98); }
+.hora-btn:active { box-shadow: none; transform: translate(2px, 2px); }
+.hora-btn.ativa {
+  background: var(--cor-madeira);
+  border-color: var(--cor-madeira-escura);
+  box-shadow: 2px 2px 0 0 #1A1410;
+  color: #FFF6E4;
+}
 
 .form-gestao {
   background: var(--cor-pergaminho);
@@ -668,141 +756,225 @@ button.dia:focus-visible { outline: 2px solid var(--cor-madeira); outline-offset
 }
 
 
-/* ------------------------------------------------------------------- tema */
+/* ------------------------------------------------------- recuperar treino */
 
-.tema-btn {
-  padding: 6px;
-  min-width: 34px;
-  min-height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.tema-swatch {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--cor-sombra);
-  background: linear-gradient(135deg, var(--cor-madeira) 0%, var(--cor-madeira) 45%, var(--cor-ocre) 45%, var(--cor-ocre) 100%);
-  box-shadow: 1px 1px 0 0 var(--cor-sombra-rgba);
-  image-rendering: pixelated;
-}
-:root[data-theme="sky"] .tema-swatch {
-  background: linear-gradient(135deg, #2A5CE6 0%, #2A5CE6 45%, #8EAAF0 45%, #8EAAF0 100%);
-}
-:root[data-theme="blush"] .tema-swatch {
-  background: linear-gradient(135deg, #4250D8 0%, #4250D8 45%, #FDA5F0 45%, #FDA5F0 100%);
-}
-
-:root[data-theme="blush"] .botao-ultimo,
-:root[data-theme="blush"] .selo {
+.dialogo-treino {
+  background: var(--cor-pergaminho);
+  border: var(--borda-pixel);
+  box-shadow: var(--sombra-pixel);
   color: var(--cor-texto);
+  max-width: min(420px, 92vw);
+  padding: 18px;
+  width: 100%;
+}
+
+.dialogo-treino::backdrop { background: rgba(59, 35, 19, 0.55); }
+
+.dialogo-treino p { margin: 8px 0; }
+
+.retomar-stats { margin: 12px 0; }
+
+.retomar-stats .stat {
+  background: var(--cor-pergaminho-mancha);
+  border: 2px solid var(--cor-pergaminho-borda);
+  padding: 8px 10px;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------- skin do print */
+
+.treino-skin { position: relative; margin-top: 24px; }
+
+.treino-skin-mascote {
+  display: block;
+  height: 148px;
+  margin: 0 auto;
+  position: relative;
+  z-index: 1;
+  width: auto;
+}
+
+.treino-placa {
+  align-items: center;
+  background: var(--cor-madeira);
+  border: 3px solid var(--cor-sombra);
+  box-shadow: var(--sombra-pixel);
+  color: var(--cor-botao-texto);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  justify-content: center;
+  min-width: 250px;
+  padding: 8px 12px;
+  position: absolute;
+  left: 50%;
+  top: -46px;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+.placa-item { display: grid; gap: 1px; text-align: center; }
+
+.placa-item small {
+  color: var(--cor-botao-texto);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+
+.placa-item strong {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.treino-skin-opcoes { margin-top: 8px; }
+
+.skin-toggle {
+  background: var(--cor-pergaminho-mancha);
+  border: 3px solid var(--cor-madeira);
+  display: grid;
+  height: 30px;
+  padding: 2px;
+  width: 30px;
+}
+
+.skin-toggle img { display: block; height: 20px; image-rendering: pixelated; width: 20px; }
+
+.skin-toggle.selecionado {
+  background: var(--cor-verde);
   border-color: var(--cor-sombra);
 }
-:root[data-theme="blush"] .botao-ultimo:hover { background: var(--cor-botao-ultimo-hover); }
 
+.skin-toggle:focus-visible { outline: 3px solid var(--cor-ocre); outline-offset: 2px; }
 
-/* ------------------------------------------------------------------- temas */
+@media (max-width: 420px) {
+  .treino-placa { min-width: 0; width: max-content; }
+  .treino-skin-mascote { height: 120px; }
+}
 
-:root[data-theme="sky"] body {
-  background-color: #2A5CE6;
-  background-image: linear-gradient(180deg, #8EAAF0 0%, #5B83EB 45%, #2A5CE6 100%);
+/* -------------------------------------------------- pergunta sim/nao confirmada */
+
+.confirmado {
+  align-items: center;
+  background: var(--cor-verde);
+  border: 2px solid var(--cor-sombra);
+  color: var(--cor-botao-texto);
+  display: inline-flex;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 700;
+  gap: 6px;
+  padding: 7px 12px;
 }
-:root[data-theme="blush"] body {
-  background-color: #4250D8;
-  background-image: linear-gradient(180deg, #FDA5F0 0%, #CDD7E0 22%, #4096E4 55%, #4250D8 100%);
+
+.confirmado.nao { background: var(--cor-vermelho); }
+
+.botao-nao { background: var(--cor-vermelho); }
+.botao-nao:hover { background: var(--cor-erro-borda); }
+
+/* ------------------------------------------------------- monitor de treino */
+
+.cartao-monitor header { align-items: center; }
+.cartao-monitor.monitorando { border-color: var(--cor-verde); }
+.cartao-monitor.monitorando .placar { color: var(--cor-verde); }
+
+.monitor-numeros {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
 }
-:root[data-theme="sky"] .cartao-login,
-:root[data-theme="sky"] .topo,
-:root[data-theme="sky"] .cartao-habito,
-:root[data-theme="sky"] .aba > .bloco,
-:root[data-theme="sky"] .texto-semana,
-:root[data-theme="sky"] .grade-stats .stat,
-:root[data-theme="sky"] .heatmap-wrap,
-:root[data-theme="sky"] .bloco-habitos,
-:root[data-theme="blush"] .cartao-login,
-:root[data-theme="blush"] .topo,
-:root[data-theme="blush"] .cartao-habito,
-:root[data-theme="blush"] .aba > .bloco,
-:root[data-theme="blush"] .texto-semana,
-:root[data-theme="blush"] .grade-stats .stat,
-:root[data-theme="blush"] .heatmap-wrap,
-:root[data-theme="blush"] .bloco-habitos {
-  background-color: var(--cor-pergaminho);
-  background-image: none;
+
+.monitor-num {
+  background: var(--cor-evento-fundo);
+  border: 2px solid var(--cor-pergaminho-borda);
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: center;
 }
-:root[data-theme="sky"] .abas [role="tab"],
-:root[data-theme="blush"] .abas [role="tab"] {
-  background: var(--cor-pergaminho-mancha);
+
+.monitor-valor {
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-:root[data-theme="sky"] .abas [role="tab"][aria-selected="true"],
-:root[data-theme="blush"] .abas [role="tab"][aria-selected="true"] {
+
+.monitor-rotulo { color: var(--cor-texto-suave); font-size: 0.76rem; }
+
+.sessao-gps {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sessao-gps .suave { flex-basis: 100%; font-size: 0.8rem; }
+
+.botao-finalizar { background: var(--cor-vermelho); }
+.botao-finalizar:hover { background: var(--cor-erro-borda); }
+
+/* ------------------------------------------------------- resumo do treino */
+
+.treino-resumo {
   background: var(--cor-pergaminho);
+  border: var(--borda-pixel);
+  box-shadow: var(--sombra-pixel);
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 14px;
 }
 
-
-/* ----------------------------------------------------------------- solidos */
-
-:root[data-theme="sky"] .botao,
-:root[data-theme="blush"] .botao {
-  background-image: none;
-  opacity: 1;
-  backdrop-filter: none;
-  box-shadow: 2px 2px 0 0 var(--cor-sombra);
-}
-:root[data-theme="sky"] .botao { background: #2A5CE6; color: #FFFFFF; border-color: #1E3F99; }
-:root[data-theme="sky"] .botao:hover { background: #2450C9; }
-:root[data-theme="blush"] .botao { background: #4250D8; color: #FFFFFF; border-color: #2B348A; }
-:root[data-theme="blush"] .botao:hover { background: #3945C0; }
-
-:root[data-theme="sky"] .botao-fantasma,
-:root[data-theme="blush"] .botao-fantasma,
-:root[data-theme="sky"] .abas [role="tab"],
-:root[data-theme="blush"] .abas [role="tab"] {
-  background-image: none;
-  opacity: 1;
-  backdrop-filter: none;
-}
-:root[data-theme="sky"] .botao-fantasma { background: #FFFFFF; color: #2A5CE6; border-color: #2A5CE6; box-shadow: 2px 2px 0 0 #1E3F99; }
-:root[data-theme="blush"] .botao-fantasma { background: #FFFFFF; color: #4250D8; border-color: #4250D8; box-shadow: 2px 2px 0 0 #2B348A; }
-
-:root[data-theme="sky"] .abas [role="tab"] { background: #DCE7FF; color: #1E3F99; border-color: #2A5CE6; }
-:root[data-theme="sky"] .abas [role="tab"][aria-selected="true"] { background: #FFFFFF; color: #16224A; border-color: #1E3F99; }
-:root[data-theme="blush"] .abas [role="tab"] { background: #E3EAF2; color: #2B348A; border-color: #4250D8; }
-:root[data-theme="blush"] .abas [role="tab"][aria-selected="true"] { background: #FFFFFF; color: #23284A; border-color: #2B348A; }
-
-:root[data-theme="sky"] .cartao-habito,
-:root[data-theme="sky"] .topo,
-:root[data-theme="sky"] .cartao-login,
-:root[data-theme="sky"] .aba > .bloco,
-:root[data-theme="sky"] .texto-semana,
-:root[data-theme="sky"] .grade-stats .stat,
-:root[data-theme="sky"] .heatmap-wrap,
-:root[data-theme="sky"] .bloco-habitos,
-:root[data-theme="blush"] .cartao-habito,
-:root[data-theme="blush"] .topo,
-:root[data-theme="blush"] .cartao-login,
-:root[data-theme="blush"] .aba > .bloco,
-:root[data-theme="blush"] .texto-semana,
-:root[data-theme="blush"] .grade-stats .stat,
-:root[data-theme="blush"] .heatmap-wrap,
-:root[data-theme="blush"] .bloco-habitos {
-  background: #FFFFFF;
-  background-image: none;
-  opacity: 1;
-  backdrop-filter: none;
-}
-:root[data-theme="blush"] .cartao-habito,
-:root[data-theme="blush"] .topo,
-:root[data-theme="blush"] .cartao-login,
-:root[data-theme="blush"] .aba > .bloco,
-:root[data-theme="blush"] .texto-semana,
-:root[data-theme="blush"] .grade-stats .stat,
-:root[data-theme="blush"] .heatmap-wrap,
-:root[data-theme="blush"] .bloco-habitos {
-  background: #F7F9FC;
+.treino-cabecalho {
+  align-items: flex-start;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
 }
 
-:root[data-theme="sky"] .selo { background: #5B83EB; color: #FFFFFF; border-color: #1E3F99; }
-:root[data-theme="blush"] .selo { background: #4096E4; color: #FFFFFF; border-color: #2B348A; }
-:root[data-theme="sky"] .botao-ultimo { background: #5B83EB; color: #FFFFFF; border-color: #1E3F99; }
-:root[data-theme="blush"] .botao-ultimo { background: #4096E4; color: #FFFFFF; border-color: #2B348A; }
+.treino-cabecalho .titulo-secao { margin: 0; }
+
+.treino-desenho {
+  background: var(--cor-evento-fundo);
+  border: 2px solid var(--cor-pergaminho-borda);
+  padding: 6px;
+}
+
+.treino-svg {
+  color: var(--cor-madeira);
+  display: block;
+  height: auto;
+  width: 100%;
+}
+
+.treino-inicio { fill: var(--cor-verde); stroke: var(--cor-sombra); stroke-width: 1.5; }
+.treino-fim { fill: var(--cor-vermelho); stroke: var(--cor-sombra); stroke-width: 1.5; }
+
+.treino-stats { margin-bottom: 0; }
+
+/* Navegacao mensal do calendario de treinos */
+.nav-cal {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.nav-titulo { font-size: 0.95rem; text-transform: capitalize; }
+
+/* Botao discreto "?" para dicas ocultas por padrao */
+.dica-toggle {
+  background: var(--cor-pergaminho-mancha);
+  border: 2px solid var(--cor-madeira);
+  color: var(--cor-madeira);
+  font-weight: 700;
+  padding: 2px 8px;
+}
+
+.dica-toggle:focus-visible { outline: 3px solid var(--cor-ocre); outline-offset: 2px; }

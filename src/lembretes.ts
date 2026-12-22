@@ -538,9 +538,14 @@ async function aplicarFaixa(
   env: Env,
   habitId: string,
   slots: string[]
-): Promise<{ desligados: number }> {
-  const h = await info(env, habitId);
-  const rows = await doHabito(env, habitId);
+): Promise<{ desligados: number; label: string }> {
+  const [hRes, rowsRes] = await env.DB.batch([
+    env.DB.prepare("select id, label, emoji, alias, unit from habit where id = ?").bind(habitId),
+    env.DB.prepare("select * from reminder where habit_id = ? order by slot").bind(habitId),
+  ]);
+  const h = (hRes.results?.[0] as { id: string; label: string; emoji: string | null; alias: string | null; unit: string } | undefined) ?? null;
+  if (!h) throw new ErroLembrete("Esse h?bito n?o existe mais.");
+  const rows = (rowsRes.results ?? []) as ReminderFull[];
   const porSlot = new Map(rows.map((r) => [r.slot, r]));
   const desejados = new Set(slots);
 
@@ -549,7 +554,7 @@ async function aplicarFaixa(
   const maxSkips = base?.max_skips ?? 2;
   const kind = base?.kind ?? "simple";
   const follow = base?.follow_up_minutes ?? null;
-  const prompt = base?.prompt ?? `Lembrete de ${h?.label ?? habitId}`;
+  const prompt = base?.prompt ?? `Lembrete de ${h.label}`;
   const additive = habitId === "water" ? 1 : (base?.additive ?? 0);
 
   const stmts: D1PreparedStatement[] = [];
@@ -557,7 +562,7 @@ async function aplicarFaixa(
   for (const slot of slots) {
     const ex = porSlot.get(slot);
     if (ex) {
-      stmts.push(env.DB.prepare("update reminder set active = 1 where id = ?").bind(ex.id));
+      if (!ex.active) stmts.push(env.DB.prepare("update reminder set active = 1 where id = ?").bind(ex.id));
     } else {
       stmts.push(
         env.DB.prepare(
@@ -578,8 +583,8 @@ async function aplicarFaixa(
     }
   }
 
-  await env.DB.batch(stmts);
-  return { desligados };
+  if (stmts.length) await env.DB.batch(stmts);
+  return { desligados, label: h.label };
 }
 
 async function aplicarHorario(
@@ -719,6 +724,19 @@ export async function definirFaixa(
   return {
     mensagem: `${h.label}: ${resumoFaixa(faixa)}. ${r.desligados} horário(s) fora da faixa desligado(s).`,
     desligados: r.desligados,
+  };
+}
+
+export async function definirSlots(
+  env: Env,
+  habitId: string,
+  slots: string[]
+): Promise<{ mensagem: string; total: number }> {
+  const limpos = [...new Set(slots)].filter((s) => /^\d{2}:\d{2}$/.test(s)).sort();
+  const r = await aplicarFaixa(env, habitId, limpos);
+  return {
+    mensagem: `${r.label}: ${limpos.length} hor?rio(s) selecionado(s).`,
+    total: limpos.length,
   };
 }
 

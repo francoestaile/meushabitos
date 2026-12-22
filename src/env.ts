@@ -9,6 +9,7 @@ export interface Env {
   // vars
   TIMEZONE: string;
   WATER_TARGET: string;
+  WATER_TAP_GUARD_SECONDS: string;
 
   // secrets
   TELEGRAM_BOT_TOKEN: string;

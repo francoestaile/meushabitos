@@ -5,6 +5,174 @@ lembretes automáticos ligados e registro livre funcionando. Este arquivo é
 autossuficiente: qualquer assistente consegue continuar daqui sem o histórico
 da conversa.
 
+## Atualização 10/12/2026 — Moderno com a paleta do Pixel + emoji escolhível
+
+- Paleta do Moderno substituída: **claro = exatamente as cores do Pixel**
+  (`theme.css`), **escuro = espelho por papel** da mesma paleta quente
+  (superfícies em marrom, textos em bege, destaque em amarelo queimado/oliva).
+  Sem cinza-azulado. Tokens `--m-*` em `moderno-tokens.css`; nenhuma cor fixa
+  antiga sobrou em `pwa/` ou `docs/`.
+- Ajustes mínimos de AA: texto secundário claro, tons de sucesso/alerta/erro/foco
+  escurecidos no claro; texto do selo/aba ativa em creme no escuro.
+- Perguntas Sim/Não: o 💊 predefinido saiu. Campo de emoji no formulário de
+  criar/editar, persistido em `habit.emoji`; editar só o emoji mantém o ID,
+  editar o texto cria novo hábito herdando o emoji. Fallback ❓/🎯.
+- `sw.js` em **`habitos-v29`**. Não publicado.
+
+## Atualização 09/12/2026 — acompanhamento de peso
+
+- Migração **`0009_peso.sql`**: `habit.kind` (`acumulo` padrão / `medida`) e
+  `habit.weigh_weekday`. Nenhum hábito de peso é semeado.
+- Módulo opcional em **Ajustes → Peso**: ativa, dia sugerido, lembrete semanal,
+  horário e peso-alvo. Endpoints `GET /api/peso` e `PUT /api/peso/config`.
+- Cartão ⚖️ em Hoje, visão de peso no Progresso (média semanal, gráfico SVG com
+  períodos 8 semanas/6 meses/1 ano/Tudo, tabela semanal) e `pwa/peso.css`.
+- Peso é `medida`: a última leitura do dia vale e **nunca** é somado em
+  `progresso`, `stats`, `/semana` ou resumo.
+- `sw.js` em **`habitos-v26`**. Não publicado.
+
+## Atualização 09/12/2026 — Pixel/Moderno + ajuste fino
+
+- Skins renomeadas: **Pixel** (antes Clássica) e **Moderno** (antes Diário).
+  `data-skin="pixel|moderno"` e `data-modo="claro|escuro"`; preferências em
+  `habitos.skin` e `habitos.modo`. Valores antigos (`classica`, `diario`,
+  `habitos.tema`, `?tema=`) continuam aceitos e são migrados na abertura.
+- Tokens `--d-*` → `--m-*`; arquivos `diario*.css` → `moderno*.css`; classe
+  `so-diario` → `so-moderno`.
+- Ajuste fino: caixas informativas com fundo/texto/borda definidos em par;
+  paleta clara nova (`--m-fundo #D9E0E7`, `--m-card #F4F6F8`, borda
+  `--m-borda #C3CCD6`) e borda de 1 px em todos os cards (sombra só no claro).
+- `sw.js` em **`habitos-v25`**.
+- Não publicado (`wrangler deploy` fica com o usuário).
+
+## Atualização 09/12/2026 — skin "Diário" (escuro + claro)
+
+- Segunda aparência completa convivendo com a Clássica: `data-skin="classica|diario"`
+  e `data-tema="claro|escuro"` no `<html>`, decididos por `pwa/skin-boot.js`
+  antes da primeira pintura (`habitos.skin` / `habitos.tema`; `?skin=` e `?tema=`
+  como caminho de fuga).
+- Novos arquivos: `pwa/styles/skins/{base,diario-tokens,diario}.css`,
+  `pwa/skin-boot.js`, `pwa/aparencia-ui.js`, `docs/SKINS.md` e
+  `tools/contraste_skins.py`; fontes Inter/Geist Mono self-hosted em
+  `pwa/assets/fontes/` (OFL).
+- Seção **Aparência** em Ajustes (visível nas duas skins). A Clássica segue
+  idêntica: `theme.css`/`app.css`/`monitor.js` não foram tocados.
+- `sw.js` em **`habitos-v24`** com os novos arquivos na casca.
+- Não publicado ainda (`wrangler deploy` fica com o usuário, conforme o pedido).
+
+## Atualização 08/12/2026 — monitor GPS, histórico independente, skins, simulação
+
+- **Monitor de corrida/caminhada** (PWA): card na aba **Hoje** logo abaixo dos
+  cartões de check, título “Monitorar corrida/caminhada!”, botão **Iniciar** /
+  **Finalizar**. `watchPosition` com `enableHighAccuracy: true` (sem pausar),
+  status “Buscando GPS...” → “Monitorando”, filtros (accuracy > 30 m e
+  deslocamento < 3 m), timer ao vivo (tempo/distância/ritmo), **Wake Lock**
+  (re-adquire em `visibilitychange`).
+- Lógica isolada em `pwa/monitor.js` (`window.MonitorTreino`: `Rastreador`,
+  distância haversine, ritmo, formatadores, `svgTrajeto`, `gpx`) — pronta para o
+  futuro Foreground Service no APK.
+- Ao **Finalizar**: POST `/api/treinos` com `started_at`, `ended_at` e
+  `coords: [[lat, lng, epoch], ...]`. Worker recalcula duração/distância/ritmo;
+  tabela nova `treino` (migração `0006`) com `local_date`, `duration_sec`,
+  `distance_m`, `avg_pace_sec_per_km`, `coords` (JSON) e índice por dia.
+- **Aba Progresso**: seletor ganhou a opção **🏃 Monitoramento de Corrida/Caminhada**
+  (`TREINO_STATS_ID`). Heatmap de treinos por dia (níveis 0/2/4). Ao clicar no dia,
+  cartão de resumo: título, `<svg>` do trajeto normalizado (sem mapa externo, cor
+  do tema, linha sólida) + placa com Tempo/Distância/Ritmo, botão **Exportar GPX**
+  (GPX 1.1 + `trkpt`/`time`, compatível Strava).
+- **Skin (print personalizável)**: abaixo do cartão, seletor com 4 toggles
+  (Etezinho, Fera, Robô, Pé Grande) → `estado.skinTreino` + persistência em
+  `localStorage` (`habitos_skin_treino`). Visual padrão = cartão limpo (título +
+  SVG + 3 números). Com skin = bichinho + plaquinha (`.treino-placa`) com tempo,
+  distância e ritmo; SVG continua acima.
+- **Histórico independente por pergunta**: `PATCH /api/habitos/:id` com texto novo
+  numa pergunta `check` chama `habitos.substituirPergunta` → cria ID novo
+  (desativando a antiga, que mantém lembretes e eventos), devolve
+  `substituido: true`. `/api/stats` passou a listar perguntas inativas com
+  `inativo: true` (histórico preservado acessível).
+- **Visual “Sim”**: card verde limpo `✅ Confirmado` (sem “? Registrado hoje”);
+  separadores `·`; textos corrigidos.
+- **Botão “Simular Treino”** (só local): abaixo do card de GPS na aba Hoje, roda
+  apenas em `localhost`/`127.0.0.1` e salva rota de exemplo (ida e volta no mesmo
+  quarteirão, ~1,2 km / 8 min) via `POST /api/treinos`.
+
+### Ajustes desta rodada (08/12/2026 à noite)
+
+- **Layout mensal do calendário**: `.heatmap-grade.mensal` agora usa
+  `grid-template-columns: repeat(7, 1fr)` + `width: 100%` (preenche o card),
+  células 38px com `border-radius`, número do dia via `::before` com
+  `content: attr(data-dia)`; colocação explícita `grid-row`/`grid-column` por
+  slot (evita desalinho com fluxo row).
+- **Correção “treinos sumiram”**: `renderHeatmapTreino` passou a usar strings de
+  data consistentes (mês: `datasDoMes` → strings; ano: Set de strings) e a célula
+  lê `porDia.get(dia)` / `fmtDataCurta(dia)` — antes `dia.data` era `undefined`
+  e o dia com treino não era encontrado.
+- **Correção visão anual (`undefined/undefined`)**: topo usava
+  `dias[dias.length - 1].data` num array de strings → `fmtDataCurta(undefined)`.
+  Agora usa strings diretas. Visão anual = stats.dias ∪ treinos (Set).
+- **GPX**: `<time>` agora `toISOString().replace(/\.\d{3}Z$/, "Z")` (ISO 8601 sem
+  ms, válido para Strava). Botão renomeado **“Exportar Rota / Strava (GPX)”**.
+- **CSV**: botão renomeado **“Exportar Histórico (CSV)”** + novo botão
+  **“Importar Histórico (CSV)”** (handler avisa que ainda não há endpoint).
+- **Fundo de neve** desativado; temas só alteram `body`; lembretes com seletor de
+  hábito ativo; título “Adicionar hábitos”; grade mensal sem scroll horizontal.
+
+### Ajustes desta rodada (08/12/2026 à noite)
+
+- **Unificação GPS ↔ Corrida**: `POST /api/treinos` grava, no mesmo batch
+  transacional do treino, uma sessão de Corrida (`ses_gps_<treino>`): evento no
+  pai `run_min` (minutos reais) e no filho `run_km` (km do GPS). A meta semanal
+  de sessões conta o treino uma única vez; o histórico antigo não é tocado.
+- **Aba Hoje**: cartão da Corrida mostra `✅ GPS: X km` com campo para corrigir
+  a distância (`PATCH /api/events/:id { value }`); sem GPS, mantém o botão de
+  sessão (50 min · 5 km) e ganhou caixa para digitar outra distância em km.
+- **Calendário de treinos**: visão mensal em `repeat(7, 1fr)` (100% do card,
+  células de 38px com o número do dia); correção do `undefined/undefined` na
+  visão anual (arrays de strings); sem scroll horizontal.
+- **Skin do print**: margem de 24px entre o SVG do trajeto e o mascote/placa.
+- **Registros de hoje**: accordion recolhido por padrão (`▸`/`▾`).
+- **Temas**: só o `body` muda (gradiente por tema); o `theme.css` não redefine
+  mais a paleta de superfície e nenhum card/botão/texto é sobrescrito.
+- **Limpeza**: botão "Simular Treino" removido; `sw.js` em `habitos-v18`.
+- **Deploy**: versão `b5c3040b-b8e9-4873-bbde-22ceccb6d7f2` publicada em
+  https://habitos.francoestaile.workers.dev (migração `0006` aplicada no D1
+  remoto).
+
+### Unificação definitiva Corrida ↔ GPS (deploy `91e221a3`)
+
+- **Hábitos fixos**: `water` e `run_min` não podem ser desativados nem
+  excluídos (`409` no backend); a aba Ajustes mostra o selo **fixo** no lugar
+  dos botões. Alias único continua impedindo duplicata.
+- **Monitoramento não é mais filtro**: removido o `__treinos__` do seletor de
+  Progresso. Ao escolher **Corrida**, o mesmo calendário mostra registros
+  antigos (5 km), manuais personalizados e treinos de GPS (os dias de treino
+  ganham `data-treino`). Clicar num dia de GPS abre o Cartão de Resumo com SVG,
+  skins/placa, **Exportar Rota / Strava (GPX)** e os registros do dia.
+- **Aba Hoje (Corrida)**: botão **5 km** + campo de km personalizado; se já
+  houve GPS no dia, mostra `✅ GPS: X km` com edição (`PATCH value`) e esconde o
+  manual para não duplicar.
+- **GPS grava 1 evento de km** (no hábito de unidade km) com
+  `session_id = ses_gps_<treino>`; a meta semanal de sessões conta uma vez.
+- **Calendário de quadradinhos** (todos os hábitos e treinos): visão mensal com
+  grade de 7 colunas a 100% da largura e visão anual em 12 mini-meses, ambas
+  **sem rolagem lateral**; navegação `<` `>` e botão mês/ano.
+- `sw.js` em **`habitos-v19`**.
+
+### Auto-save e recuperação do treino (09/12/2026)
+
+- **Checkpoint contínuo** em `localStorage` (`treino_em_andamento`): a cada
+  ponto de GPS aceito, a cada 10 s e ao esconder a aba, grava
+  `habitId`, `startTime`, `lastUpdateTime`, `distanceKm`, `points` e
+  `startPoint`. Só é apagado em Finalizar/Salvar com sucesso ou Descartar.
+- **Recuperação na abertura**: compara a posição atual (timeout de 5 s) com
+  `startPoint` por Haversine (raio 150 m) e abre um diálogo com
+  Salvar agora / Continuar / Descartar (ou Continuar / Finalizar até aqui,
+  quando longe). Sem GPS, mostra as opções em modo neutro.
+- **Retomar** reaproveita `Rastreador.iniciar({ pontos, distanciaM, inicioMs })`:
+  soma pontos/distância e recalcula o tempo decorrido; o salvamento usa o
+  mesmo `POST /api/treinos` (alimenta Corrida, SVG e GPX).
+- `sw.js` em **`habitos-v20`**.
+
 ## Atualização 02/12/2026 09:30
 
 - Primeiro lembrete automático confirmado: `water-09`, 02/12 **09:00**,

@@ -1,0 +1,176 @@
+/*
+ * moderno-tokens.css - fontes self-hosted e tokens da skin Moderno.
+ *
+ * Paleta (pedido "Moderno com a paleta do Pixel"):
+ *   - claro  = exatamente as cores do Pixel, copiadas de styles/theme.css
+ *              (constantes, sem var() do Pixel, para não mudar junto com ele);
+ *   - escuro = espelhamento por papel: superfícies em marrom escuro, texto e
+ *              contornos em bege/creme, destaque em amarelo queimado.
+ * Nada de cinza-azulado, azul ou violeta; sem branco puro nem preto absoluto.
+ *
+ * Prefixo --m- para não colidir com as variáveis da Pixel.
+ */
+
+/* ------------------------------------------------------------- fontes (OFL) */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/inter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/inter-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/fontes/geist-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ---------------------------------------------------------------- tokens */
+
+/* Claro: as cores do Pixel (theme.css, copiadas em 10/12/2026). */
+html[data-skin="moderno"] {
+  --m-fundo: #F5E6C8;            /* body padrão do Pixel */
+  --m-card: #F5E6C8;             /* --cor-pergaminho */
+  --m-card-2: #EBD8B0;           /* --cor-pergaminho-mancha */
+  --m-trilho: #EBD8B0;
+  --m-hover: #E3CC9E;            /* --cor-pergaminho-borda */
+  --m-campo: #FFF9EC;            /* --cor-input-bg */
+  --m-texto: #3B2313;            /* --cor-texto / --cor-sombra */
+  --m-texto-2: #6B4A28;          /* --cor-texto-suave escurecido p/ AA (era #8A6A45) */
+  --m-borda: #5C3A21;            /* --cor-madeira */
+  --m-acento: #5C3A21;           /* --cor-madeira (botão primário) */
+  --m-acento-hover: #7A4E2D;     /* --cor-madeira-clara */
+  --m-acento-fraco: rgba(92, 58, 33, 0.12);
+  --m-no-acento: #FFF6DF;        /* --cor-botao-texto */
+  --m-sucesso: #3C6B2F;          /* --cor-verde escurecido p/ AA (era #4E8A3E) */
+  --m-sucesso-fundo: rgba(78, 138, 62, 0.14);
+  --m-alerta: #7F5610;          /* --cor-ocre escurecido p/ AA (era #B8842F) */
+  --m-alerta-fundo: rgba(184, 132, 47, 0.16);
+  --m-erro: #A63A2A;            /* --cor-vermelho escurecido p/ AA (era #B84A39) */
+  --m-erro-fundo: rgba(184, 74, 57, 0.14);
+  --m-foco: #7F5610;            /* --cor-ocre escurecido (componente) */
+  --m-veu: rgba(59, 35, 19, 0.55);
+  --m-sombra-card: 0 1px 2px rgba(59, 35, 19, 0.10);
+
+  /* Células do calendário: níveis verdes do Pixel. */
+  --m-nivel-0: #E8DCC4;
+  --m-nivel-1: #C9DDB3;
+  --m-nivel-2: #8FBE7A;
+  --m-nivel-3: #5F9650;
+  --m-nivel-4: #2F6B39;
+
+  /* Tons de referência do Pixel mapeados um a um (não usados como texto). */
+  --m-pal-barra-alt: #5D9A4D;
+  --m-pal-botao-ultimo-hover: #C8923D;
+  --m-pal-fundo-fade: rgba(235, 216, 176, 0.45);
+  --m-pal-fundo-fade2: rgba(245, 230, 200, 0);
+  --m-pal-sombra-rgba: rgba(59, 35, 19, 0.25);
+  --m-pal-sombra-rgba-leve: rgba(59, 35, 19, 0.12);
+  --m-pal-evento-fundo: rgba(245, 230, 200, 0.88);
+  --m-pal-erro-borda: #7A281F;
+
+  /* Caixas informativas: sempre o trio fundo + borda + texto. */
+  --m-caixa-info: #EBD8B0;
+  --m-caixa-info-borda: #5C3A21;
+  --m-caixa-alerta: #F3E4BE;
+  --m-caixa-alerta-borda: #B8842F;
+  --m-caixa-erro: #F0D6D0;
+  --m-caixa-erro-borda: #B84A39;
+  --m-caixa-sucesso: #DCEBD0;
+  --m-caixa-sucesso-borda: #4E8A3E;
+
+  --m-fonte: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --m-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --m-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+
+  --m-raio-card: 16px;
+  --m-raio-campo: 12px;
+  --m-raio-pilula: 999px;
+
+  --m-esp-1: 4px;
+  --m-esp-2: 8px;
+  --m-esp-3: 12px;
+  --m-esp-4: 16px;
+  --m-esp-5: 20px;
+  --m-esp-6: 24px;
+}
+
+/* Escuro: espelho por papel da mesma paleta quente. */
+html[data-skin="moderno"][data-modo="escuro"] {
+  --m-fundo: #1A120B;
+  --m-card: #241A10;
+  --m-card-2: #2E2216;
+  --m-trilho: #3A2B1C;
+  --m-hover: #46341F;
+  --m-campo: #2E2216;
+  --m-texto: #F2E4C8;
+  --m-texto-2: #C4A97F;
+  --m-borda: #A8835C;
+  --m-acento: #8A5E2C;
+  --m-acento-hover: #9C6C35;
+  --m-acento-fraco: rgba(232, 190, 120, 0.14);
+  --m-no-acento: #F7E9CF;
+  --m-sucesso: #B8C98A;
+  --m-sucesso-fundo: rgba(184, 201, 138, 0.16);
+  --m-alerta: #F2DC86;
+  --m-alerta-fundo: rgba(240, 221, 142, 0.16);
+  --m-erro: #E8A08A;
+  --m-erro-fundo: rgba(232, 160, 138, 0.16);
+  --m-foco: #E8BE78;
+  --m-veu: rgba(10, 7, 4, 0.72);
+  --m-sombra-card: none;
+
+  --m-nivel-0: #3A2B1C;
+  --m-nivel-1: #4A4A28;
+  --m-nivel-2: #62663A;
+  --m-nivel-3: #8A8F52;
+  --m-nivel-4: #B8BE7A;
+
+  /* Espelho dos tons de referência (mesma família, luminosidade invertida). */
+  --m-pal-barra-alt: #8A9A4A;
+  --m-pal-botao-ultimo-hover: #C89B4A;
+  --m-pal-fundo-fade: rgba(46, 34, 22, 0.45);
+  --m-pal-fundo-fade2: rgba(26, 18, 11, 0);
+  --m-pal-sombra-rgba: rgba(8, 5, 3, 0.35);
+  --m-pal-sombra-rgba-leve: rgba(8, 5, 3, 0.18);
+  --m-pal-evento-fundo: rgba(36, 26, 16, 0.88);
+  --m-pal-erro-borda: #8A3A2A;
+
+  --m-caixa-info: #2E2216;
+  --m-caixa-info-borda: #8A6A45;
+  --m-caixa-alerta: #3A2E12;
+  --m-caixa-alerta-borda: #B8942F;
+  --m-caixa-erro: #3A1F18;
+  --m-caixa-erro-borda: #A85A45;
+  --m-caixa-sucesso: #2A3018;
+  --m-caixa-sucesso-borda: #7A8A4A;
+}

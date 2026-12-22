@@ -33,11 +33,15 @@ export interface ItemMenu {
   emoji: string | null;
   unit: string;
   default_value: number | null;
-  log_mode: "value" | "set";
+  log_mode: "value" | "set" | "check";
   rep_presets: number[];
   kind: "single" | "pair";
   filhos: Filho[];
   meta: Meta | null;
+  /** Habito de "medida" (ex.: peso): leituras que nunca sao somadas. */
+  medida: boolean;
+  /** Dia sugerido da semana para a medicao (1=seg ... 7=dom), se houver. */
+  weigh_weekday: number | null;
 }
 
 export interface HabitoRef {
@@ -59,6 +63,8 @@ export interface NovoHabito {
   logMode?: string | null;
   repPresets?: number[] | null;
   parentId?: string | null;
+  /** 'acumulo' (padrao) ou 'medida' (peso). */
+  kind?: string | null;
 }
 
 export interface LinhaProgresso {
@@ -90,11 +96,14 @@ interface HabitoRow {
   rep_presets: string | null;
   active: number;
   sort_order: number;
+  kind: string | null;
+  weigh_weekday: number | null;
 }
 
 const COLUNAS = `
   id, label, unit, default_value, alias, emoji, parent_id,
-  target_value, target_period, target_mode, log_mode, rep_presets, active, sort_order
+  target_value, target_period, target_mode, log_mode, rep_presets, active, sort_order,
+  kind, weigh_weekday
 `;
 
 /** "Corrida (min)" -> "Corrida". Usado so para o rotulo do menu. */
@@ -136,8 +145,10 @@ export function normalizarRepPresets(vals: unknown): number[] {
   return [...new Set(nums)].slice(0, 12);
 }
 
-export function normalizarLogMode(v: unknown): "value" | "set" {
-  return v === "set" ? "set" : "value";
+export function normalizarLogMode(v: unknown): "value" | "set" | "check" {
+  if (v === "set") return "set";
+  if (v === "check") return "check";
+  return "value";
 }
 
 function itemDe(row: HabitoRow, filhos: Filho[]): ItemMenu {
@@ -152,7 +163,9 @@ function itemDe(row: HabitoRow, filhos: Filho[]): ItemMenu {
     rep_presets: parseRepPresets(row.rep_presets),
     kind: filhos.length ? "pair" : "single",
     filhos,
-    meta: metaDe(row),
+    meta: row.kind === "medida" ? null : metaDe(row),
+    medida: row.kind === "medida",
+    weigh_weekday: row.weigh_weekday ?? null,
   };
 }
 
@@ -266,15 +279,17 @@ export async function resolver(env: Env, chave: string): Promise<HabitoRef | nul
 const ALIAS_OK = /^[a-z][a-z0-9_]{1,19}$/;
 
 export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
+  const logMode = normalizarLogMode(p.logMode);
   const label = (p.label ?? "").trim();
-  const unit = (p.unit ?? "").trim();
+  let unit = (p.unit ?? "").trim();
+  if (logMode === "check" && !unit) unit = "vez";
   const alias = normalizarChave(p.alias ?? "");
 
   if (label.length < 2 || label.length > 40) {
     throw new ErroHabito("O nome precisa ter de 2 a 40 caracteres.");
   }
   if (unit.length < 1 || unit.length > 12) {
-    throw new ErroHabito("A unidade precisa ter de 1 a 12 caracteres (ex: km, min, páginas).");
+    throw new ErroHabito("A unidade precisa ter de 1 a 12 caracteres (ex: km, min, p?ginas).");
   }
   if (!ALIAS_OK.test(alias)) {
     throw new ErroHabito(
@@ -291,17 +306,22 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
       throw new ErroHabito("A meta precisa ser um numero maior que zero.");
     }
     alvo = v;
-    periodo = p.targetPeriod ?? "day";
+    periodo = p.targetPeriod ?? (logMode === "check" ? "week" : "day");
     if (periodo !== "day" && periodo !== "week") {
       throw new ErroHabito("O periodo da meta so pode ser day ou week.");
     }
-    modo = p.targetMode ?? "sum";
+    modo = p.targetMode ?? (logMode === "check" ? "days" : "sum");
     if (modo !== "sum" && modo !== "sessions" && modo !== "days") {
       throw new ErroHabito("O modo da meta so pode ser sum, sessions ou days.");
     }
     if ((modo === "sessions" || modo === "days") && periodo !== "week") {
-      throw new ErroHabito("Meta por sessões/dias só faz sentido com período semanal.");
+      throw new ErroHabito("Meta por sessoes/dias so faz sentido com periodo semanal.");
     }
+  }
+  // Habito de medida (peso): target_value e so referencia; nao e meta somavel.
+  if (p.kind === "medida") {
+    periodo = null;
+    modo = null;
   }
 
   if (p.parentId) {
@@ -323,19 +343,22 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
   ).first<{ n: number }>();
 
   const id = novoId("hb");
-  const valorPadrao =
+  let valorPadrao =
     p.defaultValue !== null && p.defaultValue !== undefined ? Number(p.defaultValue) : null;
-  const logMode = normalizarLogMode(p.logMode);
-  const repPresets = logMode === "set" ? normalizarRepPresets(p.repPresets ?? []) : [];
+  let repPresets = logMode === "set" ? normalizarRepPresets(p.repPresets ?? []) : [];
   if (logMode === "set" && p.parentId) {
-    throw new ErroHabito("Modo por série não pode ser usado em hábito filho de par.");
+    throw new ErroHabito("Modo por s?rie n?o pode ser usado em h?bito filho de par.");
+  }
+  if (logMode === "check") {
+    valorPadrao = 1;
+    repPresets = [];
   }
 
   await env.DB.prepare(
     `insert into habit
        (id, label, unit, default_value, sort_order, active,
-        alias, emoji, parent_id, target_value, target_period, target_mode, log_mode, rep_presets)
-     values (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
+        alias, emoji, parent_id, target_value, target_period, target_mode, log_mode, rep_presets, kind)
+     values (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -350,7 +373,8 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
       periodo,
       modo,
       logMode,
-      JSON.stringify(repPresets)
+      JSON.stringify(repPresets),
+      p.kind === "medida" ? "medida" : "acumulo"
     )
     .run();
 
@@ -365,7 +389,86 @@ export async function criar(env: Env, p: NovoHabito): Promise<ItemMenu> {
     rep_presets: repPresets,
     kind: p.parentId ? "pair" : "single",
     filhos: [],
-    meta: alvo === null ? null : { valor: alvo, periodo: periodo as "day" | "week", modo: modo as "sum" | "sessions" | "days" },
+    meta: alvo === null || p.kind === "medida" ? null : { valor: alvo, periodo: periodo as "day" | "week", modo: modo as "sum" | "sessions" | "days" },
+    medida: p.kind === "medida",
+    weigh_weekday: null,
+  };
+}
+
+/**
+ * Substitui uma pergunta sim/nao por outra, com ID novo.
+ *
+ * Editar o texto de uma pergunta nao pode reescrever o passado: os eventos
+ * antigos continuam ligados ao ID original. Por isso a pergunta antiga e
+ * desativada (mantendo o historico) e uma copia com o texto novo nasce com
+ * ID proprio.
+ */
+export async function substituirPergunta(
+  env: Env,
+  chave: string,
+  novoLabel: string,
+  ativo = true
+): Promise<ItemMenu> {
+  const antigo = await resolver(env, chave);
+  if (!antigo) throw new ErroHabito("Pergunta inexistente.");
+
+  const row = await env.DB.prepare(
+    `select ${COLUNAS} from habit where id = ?`
+  )
+    .bind(antigo.id)
+    .first<HabitoRow>();
+  if (!row) throw new ErroHabito("Pergunta inexistente.");
+  if (normalizarLogMode(row.log_mode) !== "check") {
+    throw new ErroHabito("So e possivel substituir perguntas sim/nao.");
+  }
+
+  const label = novoLabel.trim();
+  if (label.length < 2 || label.length > 40) {
+    throw new ErroHabito("O nome precisa ter de 2 a 40 caracteres.");
+  }
+
+  const ordem = await env.DB.prepare(
+    "select coalesce(max(sort_order), 0) + 10 as n from habit"
+  ).first<{ n: number }>();
+
+  const novo = novoId("hb");
+  await env.DB.prepare(
+    `insert into habit
+       (id, label, unit, default_value, sort_order, active,
+        alias, emoji, parent_id, target_value, target_period, target_mode, log_mode, rep_presets)
+     values (?, ?, ?, ?, ?, ?, null, ?, null, ?, ?, ?, 'check', '[]')`
+  )
+    .bind(
+      novo,
+      label,
+      row.unit,
+      row.default_value,
+      Number(ordem?.n ?? 10),
+      ativo ? 1 : 0,
+      row.emoji,
+      row.target_value,
+      row.target_period,
+      row.target_mode
+    )
+    .run();
+
+  // Desativa a antiga e desliga lembretes dela; eventos e check-ins ficam.
+  await definirAtivo(env, row.id, false);
+
+  return {
+    id: novo,
+    label,
+    alias: null,
+    emoji: row.emoji,
+    unit: row.unit,
+    default_value: row.default_value,
+    log_mode: "check",
+    rep_presets: [],
+    kind: "single",
+    filhos: [],
+    meta: metaDe(row),
+    medida: false,
+    weigh_weekday: null,
   };
 }
 
@@ -428,7 +531,7 @@ export async function todos(env: Env): Promise<
       emoji: string | null;
       unit: string;
       default_value: number | null;
-      log_mode: "value" | "set";
+      log_mode: "value" | "set" | "check";
       rep_presets: number[];
       meta: Meta | null;
     }
@@ -511,7 +614,7 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
   const itens = await menu(env);
   const { inicio, fim } = semanaLocal(localDate);
 
-  const [dia, semana, sessoes, diasSemana] = await Promise.all([
+  const [dia, semana, sessoes, diasSemana, medidas] = await Promise.all([
     env.DB.prepare(
       `select habit_id, coalesce(sum(value), 0) as total
          from event
@@ -540,19 +643,40 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
       .bind(inicio, fim)
       .all<{ grupo: string; n: number }>(),
     env.DB.prepare(
-      `select habit_id, count(distinct local_date) as dias
-         from event
-        where local_date between ? and ? and deleted_at is null
-        group by habit_id`
+      `select coalesce(h.parent_id, h.id) as grupo,
+              count(distinct e.local_date) as dias
+         from event e
+         join habit h on h.id = e.habit_id
+        where e.local_date between ? and ? and e.deleted_at is null
+        group by grupo`
     )
       .bind(inicio, fim)
-      .all<{ habit_id: string; dias: number }>(),
+      .all<{ grupo: string; dias: number }>(),
+    // Habitos de medida (peso): a ULTIMA leitura vale; nunca somar.
+    env.DB.prepare(
+      `select habit_id, local_date, value
+         from event
+        where habit_id in (select id from habit where kind = 'medida')
+          and local_date between ? and ? and deleted_at is null
+        order by occurred_at desc`
+    )
+      .bind(inicio, fim)
+      .all<{ habit_id: string; local_date: string; value: number }>(),
   ]);
 
   const porDia = new Map(dia.results.map((r) => [r.habit_id, Number(r.total)]));
   const porSemana = new Map(semana.results.map((r) => [r.habit_id, Number(r.total)]));
   const porSessao = new Map(sessoes.results.map((r) => [r.grupo, Number(r.n)]));
-  const porDiasSemana = new Map(diasSemana.results.map((r) => [r.habit_id, Number(r.dias)]));
+  const porDiasSemana = new Map(diasSemana.results.map((r) => [r.grupo, Number(r.dias)]));
+
+  const medidaHoje = new Map<string, number>();
+  const medidaSemana = new Map<string, number>();
+  for (const r of medidas.results) {
+    if (!medidaSemana.has(r.habit_id)) medidaSemana.set(r.habit_id, Number(r.value));
+    if (r.local_date === localDate && !medidaHoje.has(r.habit_id)) {
+      medidaHoje.set(r.habit_id, Number(r.value));
+    }
+  }
 
   return itens.map((item) => {
     const ids = [item, ...item.filhos.map((f) => ({ id: f.id, unit: f.unit }))];
@@ -563,13 +687,18 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
       semana: porSemana.get(h.id) ?? 0,
     }));
 
-    const sessoesSemana = porSessao.get(item.id) ?? 0;
-    const diasNaSemana = porDiasSemana.get(item.id) ?? 0;
+    if (item.medida) {
+      valores[0].hoje = medidaHoje.get(item.id) ?? 0;
+      valores[0].semana = medidaSemana.get(item.id) ?? 0;
+    }
+
+    const sessoesSemana = item.medida ? 0 : porSessao.get(item.id) ?? 0;
+    const diasNaSemana = item.medida ? 0 : porDiasSemana.get(item.id) ?? 0;
     const principalHoje = valores[0]?.hoje ?? 0;
     const principalSemana = valores[0]?.semana ?? 0;
 
     let metaFeita = 0;
-    if (item.meta) {
+    if (item.meta && !item.medida) {
       if (item.meta.modo === "sessions") metaFeita = sessoesSemana;
       else if (item.meta.modo === "days") metaFeita = diasNaSemana;
       else if (item.meta.periodo === "week") metaFeita = principalSemana;
@@ -582,7 +711,7 @@ export async function progresso(env: Env, localDate: string): Promise<LinhaProgr
       sessoes_semana: sessoesSemana,
       meta: item.meta,
       meta_feita: metaFeita,
-      bateu: item.meta ? metaFeita >= item.meta.valor : false,
+      bateu: item.meta && !item.medida ? metaFeita >= item.meta.valor : false,
     };
   });
 }

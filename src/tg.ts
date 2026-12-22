@@ -15,7 +15,7 @@ import { agoraSeg, partesLocais, horaLocal } from "./tempo";
 import * as db from "./dados";
 import * as tg from "./telegram";
 import { executar, type ResultadoCron } from "./scheduler";
-import { soltarDevidos, tecladoAgua } from "./fila";
+import { soltarDevidos, tecladoAgua, tecladoAguaMais } from "./fila";
 import * as habitos from "./habitos";
 import * as registro from "./registro";
 import * as lembretes from "./lembretes";
@@ -524,9 +524,11 @@ async function mostrarCallback(
   if (!cq.message) return;
 
   const teclado: tg.Teclado =
-    r.manterBotoesAgua && r.checkin
-      ? tecladoAgua(r.checkin.id)
-      : { inline_keyboard: [] };
+    r.manterBotaoAguaMais && r.checkin
+      ? tecladoAguaMais(r.checkin.id)
+      : r.manterBotoesAgua && r.checkin
+        ? tecladoAgua(r.checkin.id)
+        : { inline_keyboard: [] };
 
   try {
     await tg.editar(env, chatId, cq.message.message_id, r.texto, teclado);

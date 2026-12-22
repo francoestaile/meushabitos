@@ -15,7 +15,7 @@
  */
 
 import type { Env } from "./env";
-import { agoraSeg, partesLocais } from "./tempo";
+import { agoraSeg, horaLocal, partesLocais } from "./tempo";
 import * as db from "./dados";
 import * as tg from "./telegram";
 import * as habitos from "./habitos";
@@ -217,6 +217,12 @@ export async function tratarCallback(env: Env, cq: Callback): Promise<boolean> {
     return true;
   }
 
+  const chk = /^r:check:([a-z0-9_]+):yes$/.exec(data);
+  if (chk) {
+    await registrarCheck(env, cq, chatId, chk[1]);
+    return true;
+  }
+
   const unidade = /^p:([a-z0-9_]+):([a-z]{2,4})$/.exec(data);
   if (unidade) {
     await concluirUnidade(env, cq, chatId, unidade[1], unidade[2]);
@@ -251,13 +257,90 @@ async function abrirItem(
     return;
   }
 
+  if (item.log_mode === "check") {
+    await tg.responderCallback(env, cq.id);
+    await mostrarCheck(env, chatId, cq.message.message_id, item);
+    return;
+  }
+
   await tg.responderCallback(env, cq.id);
   await pedirValor(env, chatId, item, cq);
 }
 
+function tecladoCheck(habitId: string): tg.Teclado {
+  return { inline_keyboard: [[{ text: "? Sim", callback_data: `r:check:${habitId}:yes` }]] };
+}
+
+async function mostrarCheck(env: Env, chatId: string, messageId: number, item: habitos.ItemMenu): Promise<void> {
+  const p = partesLocais(agoraSeg(), env.TIMEZONE);
+  const ja = await db.eventoDoDia(env, item.id, p.data);
+  if (ja) {
+    const h = horaLocal(ja.occurred_at, env.TIMEZONE);
+    await tg.editar(env, chatId, messageId, `? ${item.label}\nJ? registrado hoje ?s ${h}.`);
+    return;
+  }
+  await tg.editar(env, chatId, messageId, `${item.emoji ?? "?"} ${item.label}`, tecladoCheck(item.id));
+}
+
+async function registrarCheck(env: Env, cq: Callback, chatId: string, habitId: string): Promise<void> {
+  const item = (await habitos.menu(env)).find((i) => i.id === habitId);
+  if (!item) {
+    await tg.responderCallback(env, cq.id, "H?bito n?o encontrado.");
+    return;
+  }
+  if (item.log_mode !== "check") {
+    await tg.responderCallback(env, cq.id, "Este h?bito n?o ? de sim/n?o.");
+    return;
+  }
+  const p = partesLocais(agoraSeg(), env.TIMEZONE);
+  const ja = await db.eventoDoDia(env, habitId, p.data);
+  if (ja) {
+    const h = horaLocal(ja.occurred_at, env.TIMEZONE);
+    await tg.responderCallback(env, cq.id, `j? registrado ?s ${h}`);
+    if (cq.message) await tg.editar(env, chatId, cq.message.message_id, `? ${item.label}\nJ? registrado hoje ?s ${h}.`);
+    return;
+  }
+  const criado = await db.inserirEvento(env, {
+    habitId,
+    valor: 1,
+    origem: "telegram",
+    chave: `check:${habitId}:${p.data}`,
+  });
+  if (!criado) {
+    const ja2 = await db.eventoDoDia(env, habitId, p.data);
+    const h = ja2 ? horaLocal(ja2.occurred_at, env.TIMEZONE) : horaLocal(agoraSeg(), env.TIMEZONE);
+    await tg.responderCallback(env, cq.id, `j? registrado ?s ${h}`);
+    if (cq.message) await tg.editar(env, chatId, cq.message.message_id, `? ${item.label}\nJ? registrado hoje ?s ${h}.`);
+    return;
+  }
+  const h = `${String(p.hora).padStart(2,"0")}:${String(p.minuto).padStart(2,"0")}`;
+  await tg.responderCallback(env, cq.id, "registrado");
+  if (cq.message) await tg.editar(env, chatId, cq.message.message_id, `? ${item.label}\nRegistrado hoje ?s ${h}.`);
+}
+
+function guardAguaSegundos(env: Env): number {
+  const n = Number(env.WATER_TAP_GUARD_SECONDS ?? "60");
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 60;
+}
+
+function tecladoDoseMais(): tg.Teclado {
+  return { inline_keyboard: [[{ text: "? +250 ml", callback_data: "r:water:w250" }]] };
+}
+
+function textoAguaConfirmado(ml: number, total: number, alvo: number, hora: string): string {
+  const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
+  const totalFmt = total.toLocaleString("pt-BR");
+  const alvoFmt = alvo.toLocaleString("pt-BR");
+  if (alvo > 0 && total >= alvo) {
+    return `? ${ml} ml registrado ?s ${hora} ? hoje ${totalFmt} / ${alvoFmt} ml (${pct}%)\nMeta batida. Quer registrar mais um copo?`;
+  }
+  const falta = Math.max(0, alvo - total);
+  return `? ${ml} ml registrado ?s ${hora} ? hoje ${totalFmt} / ${alvoFmt} ml (${pct}%) ? faltam ${falta.toLocaleString("pt-BR")} ml`;
+}
+
 /**
- * Água no /registrar: grava direto, sem check-in. A chave por callback protege
- * contra reentrega; dois toques de verdade somam (é aditiva).
+ * ?gua no /registrar ou /agua: grava direto, sem check-in. A chave por callback
+ * protege contra reentrega; toques repetidos r?pidos s?o bloqueados por guarda.
  */
 async function registrarDose(
   env: Env,
@@ -265,6 +348,28 @@ async function registrarDose(
   chatId: string,
   ml: number
 ): Promise<void> {
+  const agora = agoraSeg();
+  const guarda = guardAguaSegundos(env);
+  const recente = await db.ultimoEventoRecente(env, "water", guarda, agora);
+  const p = partesLocais(agora, env.TIMEZONE);
+  const alvo = Number(env.WATER_TARGET);
+
+  if (recente) {
+    const ha = Math.max(1, agora - recente.created_at);
+    const total = await db.totalHoje(env, "water", p.data);
+    await tg.responderCallback(env, cq.id, `j? registrado h? ${ha} s`);
+    if (cq.message) {
+      await tg.editar(
+        env,
+        chatId,
+        cq.message.message_id,
+        textoAguaConfirmado(recente.value, total, alvo, horaLocal(recente.created_at, env.TIMEZONE)),
+        tecladoDoseMais()
+      );
+    }
+    return;
+  }
+
   const criado = await db.inserirEvento(env, {
     habitId: "water",
     valor: ml,
@@ -272,23 +377,28 @@ async function registrarDose(
     chave: `tg:cb:${cq.id}`,
   });
   if (!criado) {
-    await tg.responderCallback(env, cq.id, "já registrado");
+    const total = await db.totalHoje(env, "water", p.data);
+    await tg.responderCallback(env, cq.id, "j? registrado");
+    if (cq.message) {
+      await tg.editar(env, chatId, cq.message.message_id,
+        textoAguaConfirmado(ml, total, alvo, `${String(p.hora).padStart(2,"0")}:${String(p.minuto).padStart(2,"0")}`),
+        tecladoDoseMais());
+    }
     return;
   }
 
   await tg.responderCallback(env, cq.id, `+${ml} ml`);
 
-  const p = partesLocais(agoraSeg(), env.TIMEZONE);
   const total = await db.totalHoje(env, "water", p.data);
-  const alvo = Number(env.WATER_TARGET);
+  const hora = `${String(p.hora).padStart(2, "0")}:${String(p.minuto).padStart(2, "0")}`;
 
   if (cq.message) {
     await tg.editar(
       env,
       chatId,
       cq.message.message_id,
-      `+${ml} ml · ${textoAgua(total, alvo)}`,
-      tecladoDose()
+      textoAguaConfirmado(ml, total, alvo, hora),
+      tecladoDoseMais()
     );
   }
 }
@@ -600,6 +710,50 @@ async function gravar(
   alvos: Alvo[],
   ctx: { chaveBase: string; editar?: Callback; nota?: string | null }
 ): Promise<void> {
+  if (item.log_mode === "check") {
+    const p = partesLocais(agoraSeg(), env.TIMEZONE);
+    const ja = await db.eventoDoDia(env, item.id, p.data);
+    if (ja) {
+      const h = horaLocal(ja.occurred_at, env.TIMEZONE);
+      const msg = `? ${item.label}\nJ? registrado hoje ?s ${h}.`;
+      if (ctx.editar) {
+        await tg.responderCallback(env, ctx.editar.id, `j? registrado ?s ${h}`);
+        if (ctx.editar.message) await tg.editar(env, chatId, ctx.editar.message.message_id, msg);
+      } else {
+        await tg.enviar(env, chatId, msg);
+      }
+      return;
+    }
+    const criado = await db.inserirEvento(env, {
+      habitId: item.id,
+      valor: 1,
+      origem: "telegram",
+      chave: `check:${item.id}:${p.data}`,
+      nota: ctx.nota ?? null,
+    });
+    if (!criado) {
+      const ja2 = await db.eventoDoDia(env, item.id, p.data);
+      const h = ja2 ? horaLocal(ja2.occurred_at, env.TIMEZONE) : `${String(p.hora).padStart(2,"0")}:${String(p.minuto).padStart(2,"0")}`;
+      const msg = `? ${item.label}\nJ? registrado hoje ?s ${h}.`;
+      if (ctx.editar) {
+        await tg.responderCallback(env, ctx.editar.id, `j? registrado ?s ${h}`);
+        if (ctx.editar.message) await tg.editar(env, chatId, ctx.editar.message.message_id, msg);
+      } else {
+        await tg.enviar(env, chatId, msg);
+      }
+      return;
+    }
+    await db.limparPendente(env, chatId);
+    const data = p.data;
+    const texto = await textoRegistro(env, item, [{ habitId: item.id, valor: 1, unidade: item.unit }], data, ctx.nota ?? null);
+    if (ctx.editar?.message) {
+      await tg.editar(env, chatId, ctx.editar.message.message_id, texto);
+    } else {
+      await tg.enviar(env, chatId, texto);
+    }
+    return;
+  }
+
   const sessao = alvos.length > 1 ? novoId("ses") : null;
   const eventos: db.NovoEvento[] = alvos.map((a) => ({
     habitId: a.habitId,
@@ -614,17 +768,17 @@ async function gravar(
   const criados = await db.inserirSessao(env, eventos);
   if (!criados) {
     if (ctx.editar) {
-      await tg.responderCallback(env, ctx.editar.id, "já registrado");
+      await tg.responderCallback(env, ctx.editar.id, "j? registrado");
       if (ctx.editar.message) {
         await tg.editar(
           env,
           chatId,
           ctx.editar.message.message_id,
-          "Esse registro já tinha sido anotado."
+          "Esse registro j? tinha sido anotado."
         );
       }
     } else {
-      await tg.enviar(env, chatId, "Esse registro já tinha sido anotado.");
+      await tg.enviar(env, chatId, "Esse registro j? tinha sido anotado.");
     }
     return;
   }
@@ -661,6 +815,17 @@ async function textoRegistro(
     const alvo = Number(env.WATER_TARGET);
     const pct = alvo > 0 ? Math.round((total / alvo) * 100) : 0;
     return `💧 +${alvos[0].valor} ml · hoje ${total} / ${alvo} ml (${pct}%)${sufixo}`;
+  }
+
+  if (item.log_mode === "check") {
+    const p = partesLocais(agoraSeg(), env.TIMEZONE);
+    const h = `${String(p.hora).padStart(2,"0")}:${String(p.minuto).padStart(2,"0")}`;
+    let cabeca = `? ${item.label}\nRegistrado hoje ?s ${h}.${sufixo}`;
+    const linha = (await habitos.progresso(env, data)).find((l) => l.item.id === item.id);
+    if (linha?.meta?.modo === "days") {
+      cabeca += `\nSemana: ${formatar(linha.meta_feita)} de ${formatar(linha.meta.valor)} dias`;
+    }
+    return cabeca;
   }
 
   if (item.log_mode === "set" && !item.filhos.length) {
@@ -744,6 +909,20 @@ export async function atalho(
       return true;
     }
     await interpretar(env, chatId, item, resto, { messageId });
+    return true;
+  }
+
+  if (item.log_mode === "check") {
+    const n = resto.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (!n || n === "sim" || n === "1" || n === "s" || n === "ok") {
+      await gravar(env, chatId, item, [{ habitId: item.id, valor: 1, unidade: item.unit }], { chaveBase: `tg:msg:${messageId}` });
+      return true;
+    }
+    if (n === "nao" || n === "2" || n === "n") {
+      await tg.enviar(env, chatId, `Ok, ${item.label} n?o registrado.`);
+      return true;
+    }
+    await gravar(env, chatId, item, [{ habitId: item.id, valor: 1, unidade: item.unit }], { chaveBase: `tg:msg:${messageId}` });
     return true;
   }
 

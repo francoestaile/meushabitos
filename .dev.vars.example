@@ -1,5 +1,6 @@
 # Copie para `.dev.vars` e preencha. Nunca versione o `.dev.vars`.
 # Em producao os mesmos nomes vao por `wrangler secret put NOME`.
+# WATER_TAP_GUARD_SECONDS fica em wrangler.jsonc (var, nao secret).
 
 TELEGRAM_BOT_TOKEN=000000000:cole-o-token-do-botfather
 TELEGRAM_WEBHOOK_SECRET=gere-32-bytes-aleatorios-em-hex

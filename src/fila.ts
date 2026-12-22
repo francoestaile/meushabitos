@@ -19,11 +19,17 @@ export function tecladoAgua(id: string): tg.Teclado {
   return {
     inline_keyboard: [
       [
-        { text: "💧 250 ml", callback_data: `c:${id}:w250` },
-        { text: "💧💧 500 ml", callback_data: `c:${id}:w500` },
+        { text: "?? 250 ml", callback_data: `c:${id}:w250` },
+        { text: "?? 500 ml", callback_data: `c:${id}:w500` },
       ],
-      [{ text: "agora não", callback_data: `c:${id}:skip` }],
+      [{ text: "agora n?o", callback_data: `c:${id}:skip` }],
     ],
+  };
+}
+
+export function tecladoAguaMais(id: string): tg.Teclado {
+  return {
+    inline_keyboard: [[{ text: "? +250 ml", callback_data: `c:${id}:w250` }]],
   };
 }
 

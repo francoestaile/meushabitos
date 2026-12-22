@@ -23,6 +23,11 @@ MIGRACOES = [
     RAIZ / "migrations" / "0002_agua_aditiva.sql",
     RAIZ / "migrations" / "0003_habitos_livres.sql",
     RAIZ / "migrations" / "0004_resposta_texto.sql",
+    RAIZ / "migrations" / "0005_log_mode.sql",
+    RAIZ / "migrations" / "0006_treinos.sql",
+    RAIZ / "migrations" / "0007_corrida_dias.sql",
+    RAIZ / "migrations" / "0008_event_resposta.sql",
+    RAIZ / "migrations" / "0009_peso.sql",
 ]
 IMPORT = RAIZ / "build" / "import.sql"
 
@@ -62,6 +67,11 @@ def main():
         " values ('chk_msg', 'water', '2026-12-01', 1, 0, 0, 999)")
     db.execute("update settings set tg_chat_id = '123' where id = 1")
     db.executescript(MIGRACOES[3].read_text(encoding="utf-8"))
+    db.executescript(MIGRACOES[4].read_text(encoding="utf-8"))
+    db.executescript(MIGRACOES[5].read_text(encoding="utf-8"))
+    db.executescript(MIGRACOES[6].read_text(encoding="utf-8"))
+    db.executescript(MIGRACOES[7].read_text(encoding="utf-8"))
+    db.executescript(MIGRACOES[8].read_text(encoding="utf-8"))
 
     def q(sql):
         return db.execute(sql).fetchall()
@@ -94,9 +104,9 @@ def main():
     conferir("agua 2500 dia soma", q(
         "select target_value, target_period, target_mode from habit"
         " where id = 'water'")[0], (2500.0, "day", "sum"))
-    conferir("corrida 3 semana sessoes", q(
+    conferir("corrida 3 semana dias", q(
         "select target_value, target_period, target_mode from habit"
-        " where id = 'run_min'")[0], (3.0, "week", "sessions"))
+        " where id = 'run_min'")[0], (3.0, "week", "days"))
     conferir("leitura 20 dia soma", q(
         "select target_value, target_period, target_mode from habit"
         " where id = 'reading_pages'")[0], (20.0, "day", "sum"))
@@ -119,6 +129,10 @@ def main():
     db.execute("delete from checkin_message where checkin_id = 'chk_msg'")
     db.execute("delete from checkin where id = 'chk_msg'")
     db.execute("update settings set tg_chat_id = null where id = 1")
+
+    print("\n-- resposta sim/nao (0008)")
+    colunas_evento = {r[1] for r in q("pragma table_info(event)")}
+    conferir("coluna resposta", "resposta" in colunas_evento, True)
 
     print("\n-- entrada pendente generalizada")
     preservada = q(
@@ -144,6 +158,32 @@ def main():
         "select count(*) from relatorio_semanal")[0][0], 0)
     conferir("report_slot padrao", q(
         "select report_slot from settings where id = 1")[0][0], "22:00")
+
+    print("\n-- treinos (0006)")
+    colunas_treino = {r[1] for r in q("pragma table_info(treino)")}
+    conferir(
+        "colunas",
+        ",".join(sorted(colunas_treino)),
+        "avg_pace_sec_per_km,coords,created_at,distance_m,duration_sec,ended_at,id,local_date,started_at",
+    )
+    conferir("indice por dia", q(
+        "select count(*) from sqlite_master"
+        " where type = 'index' and name = 'idx_treino_local_date'")[0][0], 1)
+    db.execute(
+        "insert into treino (id, local_date, started_at, ended_at, duration_sec,"
+        " distance_m, avg_pace_sec_per_km, coords)"
+        " values ('tr_teste', '2026-12-08', 1, 1801, 1800, 5000, 360,"
+        " '[[-23.5,-46.6,1],[-23.51,-46.61,1801]]')")
+    conferir("linha de treino", q(
+        "select distance_m from treino where id = 'tr_teste'")[0][0], 5000.0)
+    db.execute("delete from treino where id = 'tr_teste'")
+
+    print("\n-- peso (0009)")
+    colunas_habit = {r[1] for r in q("pragma table_info(habit)")}
+    conferir("coluna kind", "kind" in colunas_habit, True)
+    conferir("coluna weigh_weekday", "weigh_weekday" in colunas_habit, True)
+    conferir("todo habito antigo e acumulo", q(
+        "select count(*) from habit where kind <> 'acumulo'")[0][0], 0)
 
     print("\n-- dados importados")
     total = q("select count(*) from event where deleted_at is null")[0][0]

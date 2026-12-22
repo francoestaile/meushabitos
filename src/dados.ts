@@ -318,13 +318,14 @@ export interface NovoEvento {
   chave: string;
   sessaoId?: string | null;
   nota?: string | null;
+  resposta?: string | null;
 }
 
 const SQL_EVENTO = `
   insert into event
     (id, habit_id, value, occurred_at, local_date, local_hour,
-     session_id, source_id, idempotency_key, note)
-  values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     session_id, source_id, idempotency_key, note, resposta)
+  values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** Sem RETURNING: usado dentro de `batch`. */
@@ -341,7 +342,8 @@ export function eventoStmt(env: Env, e: NovoEvento) {
     e.sessaoId ?? null,
     e.origem,
     e.chave,
-    e.nota ?? null
+    e.nota ?? null,
+    e.resposta ?? null
   );
 }
 
@@ -365,10 +367,28 @@ export async function inserirEvento(
       e.sessaoId ?? null,
       e.origem,
       e.chave,
-      e.nota ?? null
+      e.nota ?? null,
+      e.resposta ?? null
     )
     .first<{ id: string }>();
   return row?.id ?? null;
+}
+
+/** Último evento não deletado do hábito criado dentro da janela (anti-toque). */
+export async function ultimoEventoRecente(
+  env: Env,
+  habitId: string,
+  janelaSeg: number,
+  agora: number
+): Promise<{ id: string; created_at: number; value: number } | null> {
+  if (janelaSeg <= 0) return null;
+  return env.DB.prepare(
+    `select id, created_at, value from event
+      where habit_id = ? and deleted_at is null and created_at >= ?
+      order by rowid desc limit 1`
+  )
+    .bind(habitId, agora - janelaSeg)
+    .first<{ id: string; created_at: number; value: number }>();
 }
 
 /**
@@ -384,6 +404,21 @@ export async function inserirSessao(
   const lote = eventos.map((e) => eventoStmt(env, e));
   const resultados = await env.DB.batch(lote);
   return resultados.reduce((n, r) => n + Number(r.meta.changes ?? 0), 0);
+}
+
+/** Primeiro evento não deletado do hábito no dia (para modo check / 1 por dia). */
+export async function eventoDoDia(
+  env: Env,
+  habitId: string,
+  localDate: string
+): Promise<{ id: string; occurred_at: number; value: number } | null> {
+  return env.DB.prepare(
+    `select id, occurred_at, value from event
+      where habit_id = ? and local_date = ? and deleted_at is null
+      order by rowid asc limit 1`
+  )
+    .bind(habitId, localDate)
+    .first<{ id: string; occurred_at: number; value: number }>();
 }
 
 export async function totalHoje(
@@ -477,6 +512,20 @@ export async function apagarEvento(env: Env, id: string): Promise<boolean> {
     "update event set deleted_at = ? where id = ? and deleted_at is null"
   )
     .bind(agoraSeg(), id)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+/** Corrige o valor de um evento (ex.: km do treino de GPS). */
+export async function alterarValorEvento(
+  env: Env,
+  id: string,
+  valor: number
+): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "update event set value = ? where id = ? and deleted_at is null"
+  )
+    .bind(valor, id)
     .run();
   return (r.meta.changes ?? 0) > 0;
 }
@@ -639,6 +688,8 @@ export interface Habito {
   label: string;
   unit: string;
   default_value: number | null;
+  log_mode: "value" | "set" | "check" | string | null;
+  kind: string | null;
 }
 
 export async function carregarHabito(
@@ -646,7 +697,7 @@ export async function carregarHabito(
   id: string
 ): Promise<Habito | null> {
   return env.DB.prepare(
-    "select id, label, unit, default_value from habit where id = ?"
+    "select id, label, unit, default_value, log_mode, kind from habit where id = ?"
   )
     .bind(id)
     .first<Habito>();

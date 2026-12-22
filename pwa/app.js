@@ -20,9 +20,43 @@ const estado = {
   stats: null,
   statsHabito: null,
   diaDetalhe: null,
+  treinos: [],
+  treinoDetalhe: null,
+  monitor: {
+    ativo: false,
+    status: "",
+    erro: "",
+    pontos: 0,
+    distanciaM: 0,
+    duracaoSec: 0,
+    resultado: null,
+    habitId: null,
+    ultimoCheckpoint: 0,
+  },
+  skinTreino: null,
+  peso: null,
+  pesoPeriodo: "8s",
+  calMes: (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  })(),
+  verAno: false,
+  rastreador: null,
+  timerMonitor: null,
+  wakeLock: null,
 };
 
 const numero = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+const HABITOS_FIXOS = new Set(["water", "run_min"]);
+const CHAVE_TRENO_EM_ANDAMENTO = "treino_em_andamento";
+const CHECKPOINT_MS = 10000;
+const RAIO_RETORNO_M = 150;
+const SKINS_TREINO = [
+  { id: "etezinho", src: "/assets/personagem_etezinho.png" },
+  { id: "fera", src: "/assets/personagem_fera.png" },
+  { id: "robo", src: "/assets/personagem_robo.png" },
+  { id: "pe_grande", src: "/assets/personagem_pe_grande.png" },
+];
 
 function fmt(v) {
   const n = Number(v);
@@ -67,8 +101,14 @@ function aplicarMascote(iso) {
   if (img) img.src = mascoteDoDia(iso);
 }
 
+function emojiDoHabito(h) {
+  const salvo = String(h?.emoji ?? "").trim();
+  if (salvo && salvo !== "." && salvo !== "•") return salvo;
+  return h?.log_mode === "check" || h?.inativo ? "❓" : "🎯";
+}
+
 function iconeHabitHtml(item, extraClass = "") {
-  const emoji = item.emoji || "•";
+  const emoji = emojiDoHabito(item);
   return `<span class="emoji ${extraClass}" aria-hidden="true">${esc(emoji)}</span>`;
 }
 
@@ -203,8 +243,14 @@ async function carregarTudo() {
     estado.tz = config.timezone || estado.tz;
     estado.reportSlot = config.report_slot || "22:00";
     estado.aguaMeta = config.water_target ?? null;
+    try {
+      const salvo = localStorage.getItem("habitos_skin_treino");
+      estado.skinTreino = salvo && SKINS_TREINO.some((s) => s.id === salvo) ? salvo : null;
+    } catch {
+      estado.skinTreino = null;
+    }
 
-    await Promise.all([carregarHoje(), carregarLembretes(), carregarHabitos()]);
+    await Promise.all([carregarHoje(), carregarLembretes(), carregarHabitos(), carregarPeso()]);
     renderAjustes();
     estado.semanaCarregada = false;
     estado.progressoCarregada = false;
@@ -238,16 +284,24 @@ async function carregarHabitos() {
   estado.habitos = dados.habitos ?? [];
 }
 
+async function carregarPeso() {
+  estado.peso = await api("/api/peso");
+}
+
 async function carregarProgresso(forcar = false) {
   if (estado.progressoCarregada && !forcar) return;
-  const dados = await api("/api/stats?days=365");
+  const [dados, dadosTreinos] = await Promise.all([
+    api("/api/stats?days=365"),
+    api("/api/treinos?days=365"),
+  ]);
   estado.stats = dados;
+  estado.treinos = dadosTreinos.treinos ?? [];
 
   const ativos = dados.habitos ?? [];
-  const atual =
-    estado.statsHabito && ativos.some((h) => h.id === estado.statsHabito)
-      ? estado.statsHabito
-      : ativos[0]?.id ?? null;
+  let atual = estado.statsHabito;
+  if (!(atual && ativos.some((h) => h.id === atual))) {
+    atual = ativos[0]?.id ?? null;
+  }
   estado.statsHabito = atual;
 
   const seletor = $("#seletor-habito");
@@ -255,7 +309,7 @@ async function carregarProgresso(forcar = false) {
     .map(
       (h) =>
         `<option value="${esc(h.id)}"${h.id === atual ? " selected" : ""}>${esc(
-          `${h.emoji ? h.emoji + " " : ""}${h.label}`
+          `${emojiDoHabito(h)} ${h.label}${h.inativo ? " (inativa)" : ""}`
         )}</option>`
     )
     .join("");
@@ -282,9 +336,11 @@ function placar(linha) {
   if (meta.modo === "sessions" || meta.modo === "days") {
     const unidade = meta.modo === "sessions"
       ? (meta.valor === 1 ? "sessão" : "sessões")
-      : (meta.valor === 1 ? "vez" : "vezes");
+      : (meta.valor === 1 ? "dia" : "dias");
     return `${fmt(linha.meta_feita)} de ${fmt(meta.valor)} ${unidade} esta semana`;
   }
+  // Pergunta Sim/Nao e binaria do dia: "1 vez" / "0 vez" nao informa nada.
+  if (linha.item.log_mode === "check") return null;
   const principal = linha.valores[0] ?? { hoje: 0, semana: 0 };
   const feito = meta.periodo === "week" ? principal.semana : principal.hoje;
   return `${fmt(feito)} / ${fmt(meta.valor)} ${linha.item.unit}`;
@@ -303,6 +359,38 @@ function percentual(linha) {
 
 function eventosDoHabitoHoje(habitId) {
   return (estado.hoje?.eventos ?? []).filter((e) => e.habit_id === habitId && !e.deleted_at);
+}
+
+/**
+ * Sessao de Corrida criada pelo treino de GPS hoje, se houver.
+ *
+ * O Worker grava min (pai) e km (filho) com `session_id = ses_gps_<treino>`.
+ * Devolve a sessao mais recente com o id do evento de km (para corrigir).
+ */
+function sessaoGpsHoje(item) {
+  const porId = new Map([[item.id, item], ...(item.filhos ?? []).map((f) => [f.id, f])]);
+  const eventos = [item, ...(item.filhos ?? [])].flatMap((f) => eventosDoHabitoHoje(f.id));
+
+  const sessoes = new Map();
+  for (const e of eventos) {
+    if (!e.session_id || !String(e.session_id).startsWith("ses_gps_")) continue;
+    const g = sessoes.get(e.session_id) ?? {
+      sessao: e.session_id,
+      quando: 0,
+      km: 0,
+      eventoKmId: null,
+    };
+    g.quando = Math.max(g.quando, Number(e.occurred_at) || 0);
+    const hab = porId.get(e.habit_id);
+    if (hab?.unit === "km") {
+      g.km += Number(e.value) || 0;
+      g.eventoKmId = e.id;
+    }
+    sessoes.set(e.session_id, g);
+  }
+
+  const lista = [...sessoes.values()].sort((a, b) => b.quando - a.quando);
+  return lista[0] ?? null;
 }
 
 function agruparSeries(eventos) {
@@ -329,6 +417,8 @@ function resumoSeries(linha) {
 
 function detalheHoje(linha) {
   if (linha.item.log_mode === "set") return resumoSeries(linha);
+  // Sim/Nao ja aparece no estado dos botoes; o contador "1 vez" poluia o card.
+  if (linha.item.log_mode === "check") return "";
   return linha.valores
     .filter((v) => Number(v.hoje) > 0)
     .map((v) => `${fmt(v.hoje)} ${v.unit}`)
@@ -337,6 +427,7 @@ function detalheHoje(linha) {
 
 function cartao(linha) {
   const item = linha.item;
+  if (item.medida) return cartaoPeso(linha);
   const pct = percentual(linha);
   const placarTxt = placar(linha);
   const detalhe = detalheHoje(linha);
@@ -345,11 +436,36 @@ function cartao(linha) {
     const partes = [item, ...item.filhos].map(
       (f) => `${fmt(f.default_value ?? 0)} ${f.unit}`
     );
-    acoes = `<button class="botao" type="button" data-sessao="${esc(item.id)}">Sessão (${esc(
-      partes.join(" · ")
-    )})</button>`;
+    const gps = sessaoGpsHoje(item);
+    if (ehCorrida(item)) {
+      if (gps) {
+        acoes = `<div class="sessao-gps">
+          <span class="confirmado" role="status"><span aria-hidden="true">✅</span> GPS: ${fmt(gps.km)} km</span>
+          <form class="outro" data-gps-edit="${esc(gps.eventoKmId ?? "")}">
+            <input type="number" min="0.01" step="0.01" inputmode="decimal" value="${gps.km}"
+                   aria-label="Corrigir a distância do GPS (km)" />
+            <button class="botao-fantasma" type="submit" title="Salvar distância corrigida">salvar</button>
+          </form>
+          <span class="suave">hoje já conta na meta semanal</span>
+        </div>`;
+      } else {
+        const kmPadrao = Number(kmAlvo(item)?.default_value) > 0 ? Number(kmAlvo(item).default_value) : 5;
+        acoes = `<button class="botao" type="button" data-corrida="${esc(item.id)}" data-valor="${kmPadrao}">${fmt(
+          kmPadrao
+        )} km</button>
+        <form class="outro" data-sessao-form="${esc(item.id)}">
+          <input type="number" min="0.1" step="0.1" inputmode="decimal" placeholder="km"
+                 aria-label="Distância da corrida em km" />
+          <button class="botao-fantasma" type="submit" title="Registrar corrida com esta distância">+</button>
+        </form>`;
+      }
+    } else {
+      acoes = `<button class="botao" type="button" data-sessao="${esc(item.id)}">Sessão (${esc(
+        partes.join(" · ")
+      )})</button>`;
+    }
   } else if (item.log_mode === "set") {
-    const presets = Array.isArray(item.rep_presets) && item.rep_presets.length ? item.rep_presets : [10, 12, 15, 20];
+    const presets = Array.isArray(item.rep_presets) ? item.rep_presets : [10, 12, 15, 20];
     const evs = eventosDoHabitoHoje(item.id);
     const ultimo = evs.length ? Number(evs[evs.length - 1].value) : (Number(item.default_value) > 0 ? Number(item.default_value) : null);
     acoes = presets.map((v) => {
@@ -361,6 +477,24 @@ function cartao(linha) {
              aria-label="Outro valor para ${esc(item.label)}" />
       <button class="botao-fantasma" type="submit" title="Adicionar série">+</button>
     </form>`;
+  } else if (item.log_mode === "check") {
+    const evs = eventosDoHabitoHoje(item.id);
+    const naoHoje = evs.some((e) => e.resposta === "nao");
+    const feito = (linha.valores?.[0]?.hoje ?? 0) > 0 || linha.bateu;
+    if (naoHoje || feito) {
+      // Respondida: os dois botoes continuam visiveis. O escolhido fica em
+      // destaque; o outro fica apagado e desabilitado (a resposta do dia trava).
+      const sim = feito && !naoHoje;
+      acoes = `<span class="confirmado${naoHoje ? " nao" : ""} apenas-classica" role="status">
+          <span aria-hidden="true">${naoHoje ? "❌" : "✅"}</span> ${naoHoje ? "Não" : "Confirmado"}</span>
+        <button class="botao${sim ? " botao-respondido" : ""} so-moderno" type="button" disabled aria-pressed="${sim}">
+          <span aria-hidden="true">${sim ? "✅ " : ""}</span>Sim</button>
+        <button class="botao botao-nao${naoHoje ? " botao-respondido" : ""} so-moderno" type="button" disabled aria-pressed="${naoHoje}">
+          <span aria-hidden="true">${naoHoje ? "❌ " : ""}</span>Não</button>`;
+    } else {
+      acoes = `<button class="botao" type="button" data-add="${esc(item.id)}" data-valor="1">Sim</button>
+        <button class="botao botao-nao" type="button" data-add="${esc(item.id)}" data-valor="1" data-resposta="nao">Não</button>`;
+    }
   } else {
     const padrao = Number(item.default_value) > 0 ? Number(item.default_value) : 1;
     const valores = [...new Set([padrao, padrao * 2])];
@@ -379,15 +513,15 @@ function cartao(linha) {
     </form>`;
   }
 
-  const linhaPlacar = placarTxt ?? (detalhe || "sem meta");
+  const linhaPlacar = placarTxt ?? detalhe;
   const seloMeta = "";
 
-  return `<article class="cartao-habito${linha.bateu ? " bateu" : ""}" data-habit-card="${esc(item.id)}">
+  return `<article class="cartao-habito${linha.bateu ? " bateu" : ""}" data-habit-card="${esc(item.id)}" data-bateu="${linha.bateu ? "1" : "0"}">
     <header>
       ${iconeHabitHtml(item)}
       <div class="rotulo">
         <h3>${esc(item.label)}</h3>
-        <p class="placar">${esc(linhaPlacar)}</p>
+        ${linhaPlacar ? `<p class="placar">${esc(linhaPlacar)}</p>` : ""}
         ${placarTxt && detalhe ? `<p class="suave detalhe">${esc(detalhe)}</p>` : ""}
       </div>
       ${pct !== null ? `<span class="selo">${seloMeta}${pct}%</span>` : ""}
@@ -406,9 +540,166 @@ function cartao(linha) {
   </article>`;
 }
 
+function fmtPeso(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "0,0";
+  return n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+function dataHojeIso() {
+  if (estado.hoje?.data) return estado.hoje.data;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: estado.tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function diasDesde(iso) {
+  return diaNumero(dataHojeIso()) - diaNumero(iso);
+}
+
+/** Chave da semana ISO (segunda a domingo) de uma data YYYY-MM-DD. */
+function semanaIsoDe(iso) {
+  const [a, m, d] = String(iso).split("-").map(Number);
+  const data = new Date(Date.UTC(a, m - 1, d));
+  const dow = (data.getUTCDay() + 6) % 7;
+  data.setUTCDate(data.getUTCDate() - dow + 3);
+  const ano = data.getUTCFullYear();
+  const primeira = new Date(Date.UTC(ano, 0, 4));
+  const offset = (primeira.getUTCDay() + 6) % 7;
+  primeira.setUTCDate(primeira.getUTCDate() - offset + 3);
+  const semana = 1 + Math.round((data.getTime() - primeira.getTime()) / (7 * 86400000));
+  return `${ano}-W${String(semana).padStart(2, "0")}`;
+}
+
+/** +0,3 / −0,6 (sinal de menos tipografico). */
+function formatarVariacao(delta) {
+  const d = Math.round(Number(delta) * 10) / 10;
+  if (!Number.isFinite(d) || d === 0) return "0,0";
+  return (d > 0 ? "+" : "−") + fmtPeso(Math.abs(d));
+}
+
+/** 1=segunda ... 7=domingo. */
+function diaDaSemanaDe(iso) {
+  return ((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+}
+
+function cartaoPeso(linha) {
+  const item = linha.item;
+  const hoje = dataHojeIso();
+  const leituras = estado.peso?.leituras ?? [];
+  const ultima = leituras[leituras.length - 1] ?? null;
+  const semanaHoje = semanaIsoDe(hoje);
+  const pesouSemana = leituras.some((l) => semanaIsoDe(l.data) === semanaHoje);
+
+  let status = "Nenhum registro ainda";
+  if (ultima) {
+    const dias = diasDesde(ultima.data);
+    const quando = dias <= 0 ? "hoje" : dias === 1 ? "há 1 dia" : `há ${dias} dias`;
+    status = `Último registro: ${fmtPeso(ultima.valor)} kg, ${quando}`;
+  }
+  const semanaTxt = pesouSemana ? "Pesagem desta semana: feita" : "Sem pesagem nesta semana";
+  const sugerido =
+    estado.peso?.dia_sugerido &&
+    diaDaSemanaDe(hoje) === Number(estado.peso.dia_sugerido);
+
+  return `<article class="cartao-habito cartao-peso${sugerido ? " sugerido" : ""}" data-habit-card="${esc(item.id)}" data-bateu="0">
+    <header>
+      <span class="emoji" aria-hidden="true">⚖️</span>
+      <div class="rotulo">
+        <h3>${esc(item.label)}</h3>
+        <p class="placar">${esc(status)}</p>
+        <p class="suave detalhe">${esc(semanaTxt)}</p>
+      </div>
+    </header>
+    ${sugerido ? `<p class="peso-sugerido">Hoje é o dia sugerido para se pesar.</p>` : ""}
+    <form class="peso-form" data-peso-form="${esc(item.id)}">
+      <input type="text" inputmode="decimal" autocomplete="off" data-peso-valor
+             placeholder="kg" aria-label="Peso em kg" />
+      <input type="date" data-peso-data max="${hoje}" aria-label="Data da pesagem (opcional)" />
+      <button class="botao" type="submit">Registrar</button>
+    </form>
+    <p class="suave peso-apoio">${ultima ? `Último: ${fmtPeso(ultima.valor)} kg · ` : ""}Digite em kg (ex.: 82,4)</p>
+  </article>`;
+}
+
+function mt() {
+  return window.MonitorTreino;
+}
+
+function cartaoMonitor() {
+  const m = estado.monitor;
+  const ativo = Boolean(m.ativo);
+  const resultado = m.resultado;
+  const status = m.erro || m.status || "Pronto para começar.";
+  const mostrarNumeros = ativo || Boolean(resultado);
+  const duracao = mt()?.formatarDuracao(ativo ? m.duracaoSec : resultado?.duration_sec ?? 0) ?? "0:00";
+  const distancia = mt()?.formatarDistanciaKm(ativo ? m.distanciaM : resultado?.distance_m ?? 0) ?? "0,00";
+  const ritmo = mt()?.formatarRitmo(
+    mt()?.ritmoSegPorKm(
+      ativo ? m.duracaoSec : resultado?.duration_sec ?? 0,
+      ativo ? m.distanciaM : resultado?.distance_m ?? 0
+    )
+  ) ?? "—";
+  // Depois de finalizar, o resumo fica na tela: o botao precisa dizer que o
+  // proximo toque comeca do zero, e nao que reaproveita aqueles numeros.
+  const rotuloBotao = ativo ? "Finalizar" : resultado ? "Iniciar nova corrida" : "Iniciar";
+
+  return `<article class="cartao-habito cartao-monitor${ativo ? " monitorando" : ""}" id="cartao-monitor">
+    <header>
+      <span class="emoji" aria-hidden="true">🏃</span>
+      <div class="rotulo">
+        <h3>Monitorar corrida/caminhada!</h3>
+        <p class="placar" id="monitor-status">${esc(status)}</p>
+      </div>
+    </header>
+    ${
+      mostrarNumeros
+        ? `<div class="monitor-numeros">
+            <div class="monitor-num"><span class="monitor-valor" id="monitor-tempo">${esc(duracao)}</span><span class="monitor-rotulo">tempo</span></div>
+            <div class="monitor-num"><span class="monitor-valor" id="monitor-distancia"><span id="monitor-distancia-valor">${esc(distancia)}</span><span class="monitor-unidade"> km</span></span><span class="monitor-rotulo">distância</span></div>
+            <div class="monitor-num"><span class="monitor-valor" id="monitor-ritmo">${esc(ritmo)}</span><span class="monitor-rotulo">min/km</span></div>
+          </div>`
+        : ""
+    }
+    <div class="acoes">
+      <button class="botao${ativo ? " botao-finalizar" : ""}" type="button" id="monitor-btn"
+              data-monitor="${ativo ? "finalizar" : "iniciar"}">${rotuloBotao}</button>
+    </div>
+  </article>`;
+}
+
 function renderHoje(dados) {
-  const cartoes = (dados.habitos ?? []).map(cartao).join("");
-  $("#cartoes").innerHTML = cartoes || `<p class="suave vazio-estado"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="48" height="48" /> Nenhum hábito ativo.</p>`;
+  const lista = [...(dados.habitos ?? [])].sort((a,b) => {
+    const ac = a.item?.log_mode === "check" ? 0 : 1;
+    const bc = b.item?.log_mode === "check" ? 0 : 1;
+    return ac - bc;
+  });
+  const checks = lista.filter((l) => l.item?.log_mode === "check");
+  const normais = lista.filter((l) => l.item?.log_mode !== "check");
+  const blocos = [
+    ...checks.map(cartao),
+    cartaoMonitor(),
+    ...normais.map(cartao),
+  ];
+  // Convite discreto (so na skin Moderno): com apenas os dois habitos fixos,
+  // sugere criar outro. O botao so aciona a navegacao de aba existente.
+  const convite =
+    lista.length <= 2
+      ? `<article class="cartao-habito so-moderno convite-habito">
+           <span class="emoji" aria-hidden="true">➕</span>
+           <div class="rotulo">
+             <h3>Quer acompanhar outra coisa?</h3>
+             <p class="suave">Crie um hábito em Ajustes.</p>
+           </div>
+           <div class="acoes">
+             <button class="botao" type="button" data-ir-ajustes>Abrir Ajustes</button>
+           </div>
+         </article>`
+      : "";
+  $("#cartoes").innerHTML = [...blocos, convite].join("") || `<p class="suave vazio-estado"><img class="pixel" src="${esc(personagemAleatorio())}" alt="" width="48" height="48" /> Nenhum hábito ativo.</p>`;
   renderEventos(dados.eventos ?? []);
 }
 
@@ -432,7 +723,7 @@ function descricaoGrupo(grupo) {
   for (const e of grupo.itens) {
     const r = rotulo(e.label);
     if (!porRotulo.has(r)) porRotulo.set(r, []);
-    porRotulo.get(r).push(`${fmt(e.value)} ${e.unit}`);
+    porRotulo.get(r).push(e.resposta === "nao" ? "Não" : `${fmt(e.value)} ${e.unit}`);
   }
   const base = [...porRotulo]
     .map(([r, valores]) => `${r}: ${valores.join(" + ")}`)
@@ -463,8 +754,403 @@ function renderEventos(eventos) {
 }
 
 // ---------------------------------------------------------------------------
+// Monitor de corrida/caminhada
+// ---------------------------------------------------------------------------
+
+function atualizarMonitorDom() {
+  const m = estado.monitor;
+  const status = document.getElementById("monitor-status");
+  if (status) status.textContent = m.erro || m.status || "Pronto para começar.";
+
+  const tempo = document.getElementById("monitor-tempo");
+  if (tempo) tempo.textContent = mt()?.formatarDuracao(m.duracaoSec) ?? "0:00";
+  const distancia = document.getElementById("monitor-distancia-valor");
+  if (distancia) {
+    distancia.textContent = mt()?.formatarDistanciaKm(m.distanciaM) ?? "0,00";
+  }
+  const ritmo = document.getElementById("monitor-ritmo");
+  if (ritmo) {
+    ritmo.textContent = mt()?.formatarRitmo(mt()?.ritmoSegPorKm(m.duracaoSec, m.distanciaM)) ?? "—";
+  }
+  const btn = document.getElementById("monitor-btn");
+  if (btn) {
+    btn.dataset.monitor = m.ativo ? "finalizar" : "iniciar";
+    btn.textContent = m.ativo ? "Finalizar" : m.resultado ? "Iniciar nova corrida" : "Iniciar";
+    btn.classList.toggle("botao-finalizar", m.ativo);
+  }
+  const card = document.getElementById("cartao-monitor");
+  if (card) card.classList.toggle("monitorando", m.ativo);
+}
+
+function iniciarTimerMonitor() {
+  clearInterval(estado.timerMonitor);
+  estado.timerMonitor = setInterval(() => {
+    if (!estado.monitor.ativo) return;
+    if (estado.rastreador) {
+      estado.monitor.duracaoSec = estado.rastreador.duracaoSec();
+    }
+    if (Date.now() - (estado.monitor.ultimoCheckpoint || 0) >= CHECKPOINT_MS) {
+      salvarCheckpoint();
+    }
+    atualizarMonitorDom();
+  }, 1000);
+}
+
+async function pedirWakeLock() {
+  try {
+    if (!("wakeLock" in navigator) || estado.wakeLock) return;
+    estado.wakeLock = await navigator.wakeLock.request("screen");
+    estado.wakeLock.addEventListener("release", () => {
+      estado.wakeLock = null;
+    });
+  } catch {
+    // Sem Wake Lock (iOS/contexto inseguro): o monitor continua funcionando.
+  }
+}
+
+async function liberarWakeLock() {
+  try {
+    await estado.wakeLock?.release();
+  } catch {
+    // ja liberado
+  }
+  estado.wakeLock = null;
+}
+
+// --- Rascunho continuo e recuperacao -----------------------------------------
+
+function lerCheckpoint() {
+  try {
+    const bruto = localStorage.getItem(CHAVE_TRENO_EM_ANDAMENTO);
+    if (!bruto) return null;
+    const dados = JSON.parse(bruto);
+    if (!dados || typeof dados !== "object") return null;
+    if (!Array.isArray(dados.points)) dados.points = [];
+    return dados;
+  } catch {
+    return null;
+  }
+}
+
+function limparCheckpoint() {
+  try {
+    localStorage.removeItem(CHAVE_TRENO_EM_ANDAMENTO);
+  } catch {
+    // localStorage indisponivel
+  }
+  estado.monitor.ultimoCheckpoint = 0;
+}
+
+/**
+ * Fotografia do treino ativo no localStorage. Roda a cada ponto aceito, a
+ * cada 10 s e quando a pagina fica oculta: se o navegador fechar ou suspender,
+ * o treino volta na proxima abertura.
+ */
+function salvarCheckpoint() {
+  const r = estado.rastreador;
+  if (!r || !estado.monitor.ativo) return;
+  const pontos = Array.isArray(r.pontos) ? r.pontos : [];
+  const dados = {
+    habitId: estado.monitor.habitId || "run_min",
+    startTime: r.inicioMs,
+    lastUpdateTime: Date.now(),
+    distanceKm: Math.round(((r.distanciaM || 0) / 1000) * 100) / 100,
+    points: pontos,
+    startPoint: pontos[0] ?? null,
+  };
+  try {
+    localStorage.setItem(CHAVE_TRENO_EM_ANDAMENTO, JSON.stringify(dados));
+    estado.monitor.ultimoCheckpoint = dados.lastUpdateTime;
+  } catch {
+    // Sem espaco ou localStorage bloqueado: o treino segue em memoria.
+  }
+}
+
+/** Posicao atual com timeout curto; resolve `null` se nao vier a tempo. */
+function posicaoAtual(timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    let terminou = false;
+    let timer = null;
+    const encerrar = (valor) => {
+      if (terminou) return;
+      terminou = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve(valor);
+    };
+    timer = setTimeout(() => encerrar(null), timeoutMs);
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        encerrar([
+          pos.coords.latitude,
+          pos.coords.longitude,
+          Math.floor(pos.timestamp / 1000),
+        ]),
+      () => encerrar(null),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs }
+    );
+  });
+}
+
+function fecharDialogoRetomar() {
+  const dlg = document.getElementById("retomar-treino");
+  if (!dlg) return;
+  if (typeof dlg.close === "function") dlg.close();
+  else dlg.removeAttribute("open");
+}
+
+function abrirDialogoRetomar(dados, perto) {
+  const dlg = document.getElementById("retomar-treino");
+  const alvo = document.getElementById("retomar-conteudo");
+  if (!dlg || !alvo) return;
+
+  const M = mt();
+  const duracao = M?.formatarDuracao(
+    (Number(dados.lastUpdateTime) - Number(dados.startTime)) / 1000
+  ) ?? "0:00";
+  const distancia = M?.formatarDistanciaKm((Number(dados.distanceKm) || 0) * 1000) ?? "0,00";
+  const pontos = Array.isArray(dados.points) ? dados.points.length : 0;
+
+  let texto;
+  let botoes;
+  if (perto === true) {
+    texto =
+      "Você parece estar de volta ao ponto de partida. Pode salvar o que já foi percorrido ou continuar de onde parou.";
+    botoes = `
+      <button class="botao" type="button" data-retomar="salvar">Salvar treino agora</button>
+      <button class="botao-fantasma" type="button" data-retomar="continuar">Continuar correndo</button>
+      <button class="botao-fantasma perigo" type="button" data-retomar="descartar">Descartar</button>`;
+  } else if (perto === false) {
+    texto =
+      "Você ainda está longe do ponto de partida. Continue o treino ou salve o que já foi percorrido.";
+    botoes = `
+      <button class="botao" type="button" data-retomar="continuar">Continuar treino</button>
+      <button class="botao-fantasma" type="button" data-retomar="salvar">Finalizar e salvar até aqui</button>
+      <button class="botao-fantasma perigo" type="button" data-retomar="descartar">Descartar</button>`;
+  } else {
+    texto =
+      "Não consegui confirmar sua posição atual. Você pode continuar, salvar o que já foi percorrido ou descartar.";
+    botoes = `
+      <button class="botao" type="button" data-retomar="continuar">Continuar treino</button>
+      <button class="botao-fantasma" type="button" data-retomar="salvar">Salvar até aqui</button>
+      <button class="botao-fantasma perigo" type="button" data-retomar="descartar">Descartar</button>`;
+  }
+
+  alvo.innerHTML = `
+    <h2 id="retomar-titulo" class="titulo-secao">Treino interrompido</h2>
+    <p>${esc(texto)}</p>
+    <div class="stats retomar-stats">
+      <div class="stat"><span class="stat-valor">${esc(duracao)}</span><span class="stat-rotulo">tempo salvo</span></div>
+      <div class="stat"><span class="stat-valor">${esc(distancia)} km</span><span class="stat-rotulo">distância salva</span></div>
+    </div>
+    <p class="suave">${pontos} ponto${pontos === 1 ? "" : "s"} de GPS guardado${pontos === 1 ? "" : "s"}.</p>
+    <div class="acoes">${botoes}</div>`;
+
+  if (pontos < 2) {
+    alvo.querySelectorAll('[data-retomar="salvar"]').forEach((b) => {
+      b.disabled = true;
+      b.title = "Poucos pontos para salvar";
+    });
+  }
+
+  if (typeof dlg.showModal === "function") {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute("open", "");
+  }
+}
+
+async function enviarTreino(payload) {
+  const dados = await api("/api/treinos", {
+    method: "POST",
+    body: JSON.stringify({
+      started_at: payload.started_at,
+      ended_at: payload.ended_at,
+      coords: payload.coords,
+    }),
+  });
+  return dados.treino;
+}
+
+async function salvarCheckpointAgora(dados) {
+  const pontos = Array.isArray(dados.points) ? dados.points : [];
+  if (pontos.length < 2) {
+    aviso("Poucos pontos de GPS para salvar.", "erro");
+    return;
+  }
+
+  fecharDialogoRetomar();
+  const inicio = Math.floor(Number(dados.startTime) / 1000);
+  const fim = Math.max(Math.floor(Number(dados.lastUpdateTime) / 1000), inicio + 1);
+  const t = await enviarTreino({ started_at: inicio, ended_at: fim, coords: pontos });
+  limparCheckpoint();
+
+  const m = estado.monitor;
+  m.resultado = t;
+  m.distanciaM = t.distance_m;
+  m.duracaoSec = t.duration_sec;
+  m.pontos = pontos.length;
+  m.status = `Salvo · ${mt()?.formatarDistanciaKm(t.distance_m) ?? "0,00"} km · ${mt()?.formatarDuracao(t.duration_sec) ?? "0:00"}`;
+  aviso(`Treino salvo: ${mt()?.formatarDistanciaKm(t.distance_m) ?? "0,00"} km.`);
+  estado.progressoCarregada = false;
+  await carregarHoje();
+}
+
+function descartarCheckpoint() {
+  fecharDialogoRetomar();
+  limparCheckpoint();
+  aviso("Treino descartado.");
+}
+
+/** Na abertura do app: retoma o rascunho salvo, se houver. */
+async function retomarTreinoSeHouver() {
+  const dados = lerCheckpoint();
+  if (!dados) return;
+
+  let perto = null;
+  const partida = Array.isArray(dados.startPoint) ? dados.startPoint : null;
+  if (partida && mt()) {
+    const pos = await posicaoAtual(5000);
+    if (pos) {
+      const d = mt().distanciaEntre(partida, pos);
+      if (Number.isFinite(d)) perto = d <= RAIO_RETORNO_M;
+    }
+  }
+  abrirDialogoRetomar(dados, perto);
+}
+
+function iniciarMonitor(dados = null) {
+  const M = mt();
+  if (!M) {
+    aviso("Monitor indisponível. Recarregue a página.", "erro");
+    return;
+  }
+
+  const m = estado.monitor;
+  const pontosSalvos = dados && Array.isArray(dados.points) ? dados.points : [];
+  m.ativo = true;
+  m.erro = "";
+  m.status = "Buscando GPS...";
+  m.pontos = pontosSalvos.length;
+  m.distanciaM = (Number(dados?.distanceKm) || 0) * 1000;
+  m.duracaoSec = dados
+    ? Math.max(0, Math.round((Date.now() - Number(dados.startTime)) / 1000))
+    : 0;
+  m.resultado = null;
+  m.habitId =
+    dados?.habitId ||
+    (estado.hoje?.habitos ?? []).find((l) => ehCorrida(l.item))?.item.id ||
+    "run_min";
+
+  const rastreador = new M.Rastreador({
+    onStatus: (texto) => {
+      estado.monitor.status = texto;
+      atualizarMonitorDom();
+    },
+    onPonto: (resumo) => {
+      estado.monitor.pontos = resumo.pontos;
+      estado.monitor.distanciaM = resumo.distanciaM;
+      estado.monitor.duracaoSec = resumo.duracaoSec;
+      salvarCheckpoint();
+      atualizarMonitorDom();
+    },
+    onErro: (mensagem) => {
+      estado.monitor.erro = mensagem;
+      atualizarMonitorDom();
+      aviso(mensagem, "erro");
+    },
+  });
+
+  estado.rastreador = rastreador;
+  const semente = dados
+    ? {
+        pontos: pontosSalvos,
+        distanciaM: (Number(dados.distanceKm) || 0) * 1000,
+        inicioMs: Number(dados.startTime) || Date.now(),
+        gapFromPrevious: true,
+      }
+    : {};
+  if (!rastreador.iniciar(semente)) {
+    m.ativo = false;
+    estado.rastreador = null;
+    atualizarMonitorDom();
+    return;
+  }
+
+  renderHoje(estado.hoje ?? {});
+  salvarCheckpoint();
+  pedirWakeLock();
+  iniciarTimerMonitor();
+  aviso(dados ? "Treino retomado." : "Monitor iniciado. Pode guardar o celular.", "ok");
+}
+
+async function finalizarMonitor() {
+  const rastreador = estado.rastreador;
+  if (!rastreador) return;
+
+  const payload = rastreador.finalizar();
+  estado.rastreador = null;
+  clearInterval(estado.timerMonitor);
+  estado.timerMonitor = null;
+  await liberarWakeLock();
+
+  const m = estado.monitor;
+  m.ativo = false;
+
+  if (!payload || payload.coords.length < 2) {
+    m.status = "Sem trajeto";
+    m.erro = "Nenhum ponto de GPS válido foi capturado. Nada foi salvo.";
+    renderHoje(estado.hoje ?? {});
+    aviso(m.erro, "erro");
+    return;
+  }
+
+  m.duracaoSec = payload.duration_sec;
+  m.distanciaM = payload.distance_m;
+  m.pontos = payload.coords.length;
+  m.status = "Salvando treino...";
+  m.erro = "";
+  renderHoje(estado.hoje ?? {});
+
+  try {
+    const t = await enviarTreino(payload);
+    limparCheckpoint();
+    m.resultado = t;
+    m.distanciaM = t.distance_m;
+    m.duracaoSec = t.duration_sec;
+    m.status = `Salvo · ${mt()?.formatarDistanciaKm(t.distance_m) ?? "0,00"} km · ${mt()?.formatarDuracao(t.duration_sec) ?? "0:00"}`;
+    aviso(`Treino salvo: ${mt()?.formatarDistanciaKm(t.distance_m) ?? "0,00"} km em ${mt()?.formatarDuracao(t.duration_sec) ?? "0:00"}.`);
+    estado.progressoCarregada = false;
+    await carregarHoje();
+  } catch (e) {
+    m.erro = e.message;
+    m.status = "Treino não salvo";
+    renderHoje(estado.hoje ?? {});
+    if (e.message !== "nao autorizado") aviso(e.message, "erro");
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && estado.monitor.ativo) {
+    salvarCheckpoint();
+  }
+  if (document.visibilityState === "visible" && estado.monitor.ativo) {
+    pedirWakeLock();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Render: semana e lembretes
 // ---------------------------------------------------------------------------
+
+function formatarSemana(chave) {
+  const m = /^(\d{4})-W(\d{1,2})$/.exec(String(chave ?? "").trim());
+  if (!m) return String(chave ?? "");
+  return `${m[1]} - Semana ${Number(m[2])}`;
+}
 
 function renderSemana(dados) {
   const enviado = dados.enviado
@@ -473,7 +1159,7 @@ function renderSemana(dados) {
 
   $("#semana").innerHTML = `
     <div class="semana-topo">
-      <strong>${esc(dados.semana ?? "")}</strong>
+      <strong>${esc(formatarSemana(dados.semana))}</strong>
       ${enviado}
     </div>
     <div class="texto-semana-linhas">${esc(dados.texto ?? "").replace(/\n/g, "<br />")}</div>
@@ -492,6 +1178,28 @@ function fmtDataCurta(iso) {
 
 function habitoStats() {
   return (estado.stats?.habitos ?? []).find((h) => h.id === estado.statsHabito) ?? null;
+}
+
+/** Corrida e o habito fixo que tambem recebe os treinos de GPS. */
+function ehCorrida(h) {
+  return Boolean(h) && (h.id === "run_min" || /corrida/i.test(h.label || ""));
+}
+
+/** O habito de km do par (o proprio, se ele ja for km). */
+function kmAlvo(item) {
+  if (!item) return null;
+  if (item.unit === "km") return item;
+  return (item.filhos ?? []).find((f) => f.unit === "km") ?? null;
+}
+
+function treinosPorDia() {
+  const mapa = new Map();
+  for (const t of estado.treinos ?? []) {
+    const lista = mapa.get(t.local_date) ?? [];
+    lista.push(t);
+    mapa.set(t.local_date, lista);
+  }
+  return mapa;
 }
 
 function valorDoDia(hab, dia) {
@@ -543,7 +1251,7 @@ function renderStatsHabito(hab) {
   const tiles = [];
 
   if (hab.meta?.modo === "sessions" || hab.meta?.modo === "days") {
-    const unidade = hab.meta.modo === "sessions" ? "sessões" : "vezes";
+    const unidade = hab.meta.modo === "sessions" ? "sessões" : "dias";
     tiles.push([`${fmt(hab.sessoes_semana)} / ${fmt(hab.meta.valor)}`, `${unidade} esta semana`]);
     tiles.push([fmt(hab.meta.modo === "sessions" ? hab.sessoes : hab.dias_na_meta), hab.meta.modo === "sessions" ? "sessões no período" : "dias com registro"]);
     tiles.push([fmt(hab.sequencia), "semanas na meta"]);
@@ -575,72 +1283,542 @@ function renderStatsHabito(hab) {
 }
 
 function renderHeatmap(hab) {
-  const dias = estado.stats?.dias ?? [];
-  if (!dias.length) {
-    $("#heatmap").innerHTML = "";
-    return;
-  }
+  const mapa = new Map((estado.stats?.dias ?? []).map((d) => [d.data, d]));
+  const treinos = ehCorrida(hab) ? treinosPorDia() : new Map();
 
-  const primeiro = dias[0].data;
-  const dow = (new Date(`${primeiro}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const celula = (data) => {
+    const dia = mapa.get(data) ?? { data, valores: {}, sessoes: {} };
+    const lista = treinos.get(data) ?? [];
+    const distancia = lista.reduce((s, t) => s + Number(t.distance_m || 0), 0);
+    const nivel = Math.max(nivelDia(hab, dia), lista.length ? 4 : 0);
+    const partes = [tituloDia(hab, dia)];
+    if (lista.length) partes.push(`🏃 ${fmt(distancia / 1000)} km no GPS`);
+    const titulo = partes.join(" · ");
+    const treinoId = lista[0]?.id;
+    return `<button type="button" class="dia nivel-${nivel}" data-data="${esc(data)}" data-dia="${Number(
+      data.slice(-2)
+    )}"${treinoId ? ` data-treino="${esc(treinoId)}"` : ""} title="${esc(titulo)}" aria-label="${esc(
+      titulo
+    )}"></button>`;
+  };
+
+  const ym = mesAtual();
+  $("#heatmap").innerHTML = `
+    ${topoCalendario(ym, [0, 1, 2, 3, 4])}
+    ${navCalendario(ym)}
+    ${
+      estado.verAno
+        ? gradeAno(ym.slice(0, 4), celula)
+        : cabecalhoSemana() + gradeMes(datasDoMes(ym), celula)
+    }`;
+}
+
+function datasDoMes(ym) {
+  const [ano, mes] = String(ym ?? "").split("-").map(Number);
+  const primeiro = new Date(Date.UTC(ano, mes - 1, 1));
+  const ultimo = new Date(Date.UTC(ano, mes, 0));
+  const dias = [];
+  for (let d = new Date(primeiro); d <= ultimo; d = new Date(d.getTime() + 86400000)) {
+    dias.push(d.toISOString().slice(0, 10));
+  }
+  return dias;
+}
+
+function moverMes(delta) {
+  const base = estado.calMes ?? new Date().toISOString().slice(0, 7);
+  const d = new Date(`${base}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + delta);
+  estado.calMes = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function mesAtual() {
+  if (estado.calMes) return estado.calMes;
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function nomeMes(ym) {
+  const [ano, mes] = String(ym ?? "").split("-").map(Number);
+  if (!ano || !mes) return String(ym ?? "");
+  return new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(
+    new Date(Date.UTC(ano, mes - 1, 1, 12))
+  );
+}
+
+function topoCalendario(ym, niveis) {
+  const titulo = estado.verAno ? ym.slice(0, 4) : nomeMes(ym);
+  return `<div class="heatmap-topo">
+    <span class="suave">${esc(titulo)}</span>
+    <span class="legenda suave">menos
+      ${niveis.map((n) => `<i class="dia nivel-${n}"></i>`).join("")}
+    mais</span>
+  </div>`;
+}
+
+function navCalendario(ym) {
+  const titulo = estado.verAno ? ym.slice(0, 4) : nomeMes(ym);
+  return `<div class="nav-cal">
+    <button type="button" class="botao-fantasma" id="cal-prev" aria-label="${
+      estado.verAno ? "Ano anterior" : "Mês anterior"
+    }">&lt;</button>
+    <span class="suave nav-titulo">${esc(titulo)}</span>
+    <button type="button" class="botao-fantasma" id="cal-next" aria-label="${
+      estado.verAno ? "Próximo ano" : "Próximo mês"
+    }">&gt;</button>
+    <button type="button" class="botao-fantasma" id="cal-ver-ano" aria-label="${
+      estado.verAno ? "Ver mês" : "Ver ano"
+    }">${estado.verAno ? "Ver mês" : "Ver ano"}</button>
+  </div>`;
+}
+
+function cabecalhoSemana() {
+  return `<div class="cal-semana suave" aria-hidden="true">
+    <span>seg</span><span>ter</span><span>qua</span><span>qui</span><span>sex</span><span>sáb</span><span>dom</span>
+  </div>`;
+}
+
+/** Grade de um mes; `mini` e a versao compacta usada na visao anual. */
+function gradeMes(dias, celula, opcoes = {}) {
+  if (!dias.length) return "";
+  const dow = (new Date(`${dias[0]}T12:00:00Z`).getUTCDay() + 6) % 7;
   const celulas = [];
   for (let i = 0; i < dow; i++) {
     celulas.push(`<span class="dia dia-vazio" aria-hidden="true"></span>`);
   }
-  for (const dia of dias) {
-    const nivel = nivelDia(hab, dia);
-    const titulo = tituloDia(hab, dia);
-    celulas.push(
-      `<button type="button" class="dia nivel-${nivel}" data-data="${esc(dia.data)}" title="${esc(
-        titulo
-      )}" aria-label="${esc(titulo)}"></button>`
+  for (const data of dias) celulas.push(celula(data));
+  return `<div class="heatmap-grade ${opcoes.mini ? "mini" : "mensal"}">${celulas.join("")}</div>`;
+}
+
+/** Os 12 meses do ano em blocos compactos: nada rola para o lado. */
+function gradeAno(ano, celula) {
+  const meses = [];
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${ano}-${String(m).padStart(2, "0")}`;
+    const rotulo = new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(
+      new Date(`${ym}-01T12:00:00Z`)
     );
+    meses.push(`<section class="mes-cal">
+      <h3 class="mes-titulo">${esc(rotulo.replace(".", ""))}</h3>
+      ${gradeMes(datasDoMes(ym), celula, { mini: true })}
+    </section>`);
+  }
+  return `<div class="ano-cal">${meses.join("")}</div>`;
+}
+
+function renderTreinoDetalhe() {
+  const alvo = $("#dia-detalhe");
+  const t = estado.treinoDetalhe;
+  if (!t) {
+    alvo.innerHTML = "";
+    return;
   }
 
-  $("#heatmap").innerHTML = `
-    <div class="heatmap-topo">
-      <span class="suave">${fmtDataCurta(primeiro)} a ${fmtDataCurta(dias[dias.length - 1].data)}</span>
-      <span class="legenda suave">menos
-        <i class="dia nivel-0"></i><i class="dia nivel-1"></i><i class="dia nivel-2"></i><i class="dia nivel-3"></i><i class="dia nivel-4"></i>
-      mais</span>
+  const M = mt();
+  const svg = M?.svgTrajeto(t.coords ?? []);
+  const desenho =
+    svg && svg.d
+      ? `<svg class="treino-svg" viewBox="0 0 320 180" role="img" aria-label="Trajeto do treino">
+           ${
+             svg.dGap
+               ? `<path d="${svg.dGap}" fill="none" stroke="currentColor" stroke-width="3"
+                        stroke-dasharray="4 4" stroke-opacity="0.45" stroke-linecap="round" />`
+               : ""
+           }
+           <path d="${svg.d}" fill="none" stroke="currentColor" stroke-width="4"
+                 stroke-linecap="round" stroke-linejoin="round" />
+           ${svg.inicio ? `<circle cx="${svg.inicio[0]}" cy="${svg.inicio[1]}" r="5" class="treino-inicio" />` : ""}
+           ${svg.fim ? `<circle cx="${svg.fim[0]}" cy="${svg.fim[1]}" r="5" class="treino-fim" />` : ""}
+         </svg>`
+      : `<p class="suave">Este treino não tem pontos suficientes para desenhar o trajeto.</p>`;
+
+  const duracao = M?.formatarDuracao(t.duration_sec) ?? "0:00";
+  const distancia = M?.formatarDistanciaKm(t.distance_m) ?? "0,00";
+  const ritmo = M?.formatarRitmo(t.avg_pace_sec_per_km) ?? "—";
+  const skin = estado.skinTreino;
+
+  const statsSkin = skin ? `<div class="treino-skin">
+        <img class="pixel treino-skin-mascote" src="${SKINS_TREINO.find((s) => s.id === skin)?.src}" alt="${esc(
+          SKINS_TREINO.find((s) => s.id === skin)?.id ?? ""
+        )}" width="136" height="128" />
+        <div class="treino-placa" role="note">
+          <span class="placa-item"><small>tempo</small><strong>${esc(duracao)}</strong></span>
+          <span class="placa-item"><small>distância</small><strong>${esc(distancia)}</strong></span>
+          <span class="placa-item"><small>ritmo</small><strong>${esc(ritmo)}</strong></span>
+        </div>
+      </div>` : `<div class="stats treino-stats">
+        <div class="stat"><span class="stat-valor">${esc(duracao)}</span><span class="stat-rotulo">tempo</span></div>
+        <div class="stat"><span class="stat-valor">${esc(distancia)} km</span><span class="stat-rotulo">distância</span></div>
+        <div class="stat"><span class="stat-valor">${esc(ritmo)}</span><span class="stat-rotulo">ritmo (min/km)</span></div>
+      </div>`;
+
+  alvo.innerHTML = `<article class="treino-resumo">
+    <header class="treino-cabecalho">
+      <div>
+        <h2 class="titulo-secao">Treino de ${esc(dataLonga(t.local_date))}</h2>
+        <p class="suave">${esc(hora(t.started_at))} às ${esc(hora(t.ended_at))}</p>
+      </div>
+      <span class="selo verde">salvo</span>
+    </header>
+    <div class="treino-desenho">${desenho}</div>
+    ${statsSkin}
+    <div class="acoes">
+      <button class="botao" type="button" data-gpx="${esc(t.id)}">Exportar Rota / Strava (GPX)</button>
     </div>
-    <div class="heatmap-grade">${celulas.join("")}</div>`;
+  </article>`;
+
+  renderSkinToggles();
+}
+
+function renderSkinToggles() {
+  const alvo = $("#skin-toggles");
+  if (!alvo) return;
+
+  if (!ehCorrida(habitoStats()) || !estado.treinoDetalhe) {
+    alvo.innerHTML = "";
+    return;
+  }
+
+  const atual = estado.skinTreino;
+  alvo.innerHTML = `<div class="acoes-linha treino-skin-opcoes">
+      <span class="suave">skin</span>
+      ${SKINS_TREINO.map(
+        (s) =>
+          `<button type="button" class="skin-toggle${atual === s.id ? " selecionado" : ""}" data-skin="${s.id}" aria-pressed="${atual === s.id}"><img src="${s.src}" alt="${esc(s.id)}" width="22" height="22" /></button>`
+      ).join("")}
+    </div>`;
 }
 
 function renderDiaDetalhe() {
   const alvo = $("#dia-detalhe");
+  const hab = habitoStats();
+
+  if (ehCorrida(hab) && estado.treinoDetalhe) {
+    renderTreinoDetalhe();
+    if (estado.diaDetalhe) {
+      alvo.insertAdjacentHTML(
+        "beforeend",
+        `<h2 class="titulo-secao">Registros do dia</h2>${htmlEventosDia(estado.diaDetalhe)}`
+      );
+    }
+    return;
+  }
+
   const dia = estado.diaDetalhe;
   if (!dia) {
     alvo.innerHTML = "";
     return;
   }
 
-  const eventos = dia.eventos ?? [];
-  const lista = eventos.length
-    ? `<ul class="eventos">${gruposDe(eventos)
-        .map(
-          (g) => `<li class="evento">
-            <span class="hora">${hora(g.quando)}</span>
-            <span class="descricao">${esc(descricaoGrupo(g))}</span>
-          </li>`
-        )
-        .join("")}</ul>`
-    : `<p class="suave">Nada registrado nesse dia.</p>`;
+  alvo.innerHTML = `<h2 class="titulo-secao">${esc(dataLonga(dia.data))}</h2>${htmlEventosDia(dia)}`;
+}
 
-  alvo.innerHTML = `<h2 class="titulo-secao">${esc(dataLonga(dia.data))}</h2>${lista}`;
+function htmlEventosDia(dia) {
+  const eventos = dia.eventos ?? [];
+  if (!eventos.length) return `<p class="suave">Nada registrado nesse dia.</p>`;
+  return `<ul class="eventos">${gruposDe(eventos)
+    .map(
+      (g) => `<li class="evento">
+        <span class="hora">${hora(g.quando)}</span>
+        <span class="descricao">${esc(descricaoGrupo(g))}</span>
+      </li>`
+    )
+    .join("")}</ul>`;
 }
 
 function renderProgresso() {
+  const dica = document.getElementById("dica-progresso");
+  if (dica) {
+    dica.textContent = "Cada quadradinho é um dia. Toque para ver os registros.";
+  }
+
   const hab = habitoStats();
+  const preview = document.getElementById("preview-habito");
+  if (preview) preview.textContent = emojiDoHabito(hab);
+  const botaoExportar = document.getElementById("exportar-habito");
+  if (botaoExportar) {
+    botaoExportar.disabled = !hab;
+    botaoExportar.textContent = hab
+      ? `Exportar histórico de ${hab.label}`
+      : "Exportar histórico";
+  }
+
   if (!hab) {
     $("#stats-habito").innerHTML = `<p class="suave">Nenhum hábito ativo.</p>`;
     $("#heatmap").innerHTML = "";
     renderDiaDetalhe();
     return;
   }
+  if (hab.medida) {
+    renderPesoView(hab);
+    $("#dia-detalhe").innerHTML = "";
+    return;
+  }
   renderStatsHabito(hab);
   renderHeatmap(hab);
   renderDiaDetalhe();
+}
+
+// ---------------------------------------------------------------------------
+// Peso: visão de Progresso (média semanal, gráfico SVG e tabela)
+// ---------------------------------------------------------------------------
+
+const PESO_PERIODOS = [
+  ["8s", "8 semanas"],
+  ["6m", "6 meses"],
+  ["1a", "1 ano"],
+  ["tudo", "Tudo"],
+];
+
+function limitePesoPeriodo(periodo) {
+  if (periodo === "tudo") return null;
+  const [a, m, d] = dataHojeIso().split("-").map(Number);
+  const dt = new Date(Date.UTC(a, m - 1, d));
+  if (periodo === "8s") dt.setUTCDate(dt.getUTCDate() - 55);
+  else if (periodo === "6m") dt.setUTCMonth(dt.getUTCMonth() - 6);
+  else dt.setUTCFullYear(dt.getUTCFullYear() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Agrupa leituras por semana ISO (média e número de pesagens). */
+function semanasDePeso(leituras) {
+  const mapa = new Map();
+  for (const l of leituras) {
+    const chave = semanaIsoDe(l.data);
+    const g = mapa.get(chave) ?? {
+      chave,
+      inicio: l.data,
+      fim: l.data,
+      soma: 0,
+      n: 0,
+      media: 0,
+    };
+    if (l.data < g.inicio) g.inicio = l.data;
+    if (l.data > g.fim) g.fim = l.data;
+    g.soma += Number(l.valor) || 0;
+    g.n += 1;
+    mapa.set(chave, g);
+  }
+  for (const g of mapa.values()) g.media = g.soma / g.n;
+  return [...mapa.values()].sort((a, b) => a.chave.localeCompare(b.chave));
+}
+
+function intervaloCurto(inicio, fim) {
+  const meses = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const [ai, mi, di] = inicio.split("-").map(Number);
+  const [af, mf, df] = fim.split("-").map(Number);
+  if (inicio === fim) return `${di} ${meses[mi - 1]}`;
+  if (mi === mf && ai === af) return `${di} a ${df} ${meses[mi - 1]}`;
+  return `${di} ${meses[mi - 1]} a ${df} ${meses[mf - 1]}`;
+}
+
+/** Gráfico de linha em SVG puro: X no tempo real, Y sem começar em zero. */
+function svgPeso(leituras, semanas, alvo) {
+  const L = 320;
+  const A = 190;
+  const m = { e: 42, d: 10, t: 12, b: 28 };
+  const uw = L - m.e - m.d;
+  const ua = A - m.t - m.b;
+
+  const ts = leituras.map((l) => Date.parse(`${l.data}T12:00:00Z`));
+  const vs = leituras.map((l) => Number(l.valor));
+  const xMin = Math.min(...ts);
+  const xMax = Math.max(...ts);
+  let yMin = Math.min(...vs) - 1;
+  let yMax = Math.max(...vs) + 1;
+  if (alvo !== null && alvo !== undefined) {
+    yMin = Math.min(yMin, Number(alvo) - 1);
+    yMax = Math.max(yMax, Number(alvo) + 1);
+  }
+  if (yMax - yMin < 2) {
+    yMin -= 1;
+    yMax += 1;
+  }
+
+  const x = (t) => m.e + (xMax === xMin ? uw / 2 : ((t - xMin) / (xMax - xMin)) * uw);
+  const y = (v) => m.t + (1 - (v - yMin) / (yMax - yMin)) * ua;
+
+  // Passos "bonitos" no eixo Y (0,5 / 1 / 2 / 5 × 10^n).
+  const bruto = (yMax - yMin) / 4;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(bruto)));
+  const passo = [0.5, 1, 2, 5, 10].map((k) => k * magnitude).find((p) => p >= bruto) ?? magnitude * 10;
+  const marcasY = [];
+  for (let v = Math.ceil(yMin / passo) * passo; v <= yMax + 1e-9; v += passo) {
+    marcasY.push(Math.round(v * 10) / 10);
+  }
+
+  // Um rótulo por mês (ou a cada 2/3 meses quando aperta).
+  const marcasX = [];
+  const d0 = new Date(xMin);
+  const cursor = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1, 12));
+  for (; cursor.getTime() <= xMax; cursor.setUTCMonth(cursor.getUTCMonth() + 1)) {
+    marcasX.push([
+      cursor.getTime(),
+      cursor.toLocaleDateString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", ""),
+    ]);
+  }
+  const cada = marcasX.length > 9 ? 3 : marcasX.length > 6 ? 2 : 1;
+  const rotulosX = marcasX.filter((_, i) => i % cada === 0);
+
+  const medias = semanas
+    .map((w) => [
+      (Date.parse(`${w.inicio}T12:00:00Z`) + Date.parse(`${w.fim}T12:00:00Z`)) / 2,
+      w.media,
+    ])
+    .filter(([t]) => t >= xMin && t <= xMax);
+
+  const primeiro = Number(leituras[0].valor);
+  const ultimo = Number(leituras[leituras.length - 1].valor);
+  const resumo = `Gráfico de peso: de ${fmtPeso(primeiro)} kg para ${fmtPeso(ultimo)} kg em ${leituras.length} pesagens.`;
+
+  return `<svg class="peso-svg" viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(resumo)}">
+    ${marcasY
+      .map(
+        (v) =>
+          `<line class="peso-grade" x1="${m.e}" x2="${L - m.d}" y1="${y(v)}" y2="${y(v)}" />
+           <text class="peso-rotulo" x="${m.e - 6}" y="${y(v) + 3}" text-anchor="end">${fmt(v)}</text>`
+      )
+      .join("")}
+    ${rotulosX
+      .map(
+        ([t, r]) => `<text class="peso-rotulo" x="${x(t)}" y="${A - 8}" text-anchor="middle">${esc(r)}</text>`
+      )
+      .join("")}
+    ${
+      alvo !== null && alvo !== undefined
+        ? `<line class="peso-alvo" x1="${m.e}" x2="${L - m.d}" y1="${y(Number(alvo))}" y2="${y(
+            Number(alvo)
+          )}" />`
+        : ""
+    }
+    <polyline class="peso-media" points="${medias.map(([t, v]) => `${x(t)},${y(v)}`).join(" ")}" />
+    ${leituras
+      .map(
+        (l, i) =>
+          `<circle class="peso-ponto" cx="${x(ts[i])}" cy="${y(vs[i])}" r="3"><title>${esc(
+            l.data.split("-").reverse().join("/")
+          )}: ${fmtPeso(l.valor)} kg</title></circle>`
+      )
+      .join("")}
+  </svg>`;
+}
+
+/** Tabela semanal, mais recente primeiro, com semanas sem pesagem. */
+function tabelaPeso(semanas, limite) {
+  const asc = semanas.filter((w) => !limite || w.fim >= limite);
+  let anterior = null;
+  const comVar = asc.map((w) => {
+    const variacao = w.n && anterior !== null ? w.media - anterior : null;
+    if (w.n) anterior = w.media;
+    return { ...w, variacao };
+  });
+
+  const linhas = comVar
+    .slice()
+    .reverse()
+    .map((w) =>
+      w.n
+        ? `<tr>
+             <td>${esc(intervaloCurto(w.inicio, w.fim))}</td>
+             <td>${fmtPeso(w.media)} kg</td>
+             <td>${w.n}</td>
+             <td>${w.variacao === null ? "—" : formatarVariacao(w.variacao)}</td>
+           </tr>`
+        : `<tr class="sem-pesagem">
+             <td>${esc(intervaloCurto(w.inicio, w.fim))}</td>
+             <td colspan="3">sem pesagem</td>
+           </tr>`
+    )
+    .join("");
+
+  return `<div class="peso-tabela-bloco">
+    <h3 class="titulo-secao">Semana a semana</h3>
+    <table class="peso-tabela">
+      <thead><tr><th>Semana</th><th>Média</th><th>Pesagens</th><th>Variação</th></tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+  </div>`;
+}
+
+function renderPesoView(hab) {
+  const dados = estado.peso;
+  const leituras = dados?.leituras ?? [];
+
+  if (!leituras.length) {
+    $("#stats-habito").innerHTML = "";
+    $("#heatmap").innerHTML = `<div class="peso-vazio">
+      <span class="emoji" aria-hidden="true">⚖️</span>
+      <p>Registre seu primeiro peso para começar a ver a tendência.</p>
+      <button class="botao" type="button" data-ir-hoje>Abrir Hoje</button>
+    </div>`;
+    return;
+  }
+
+  const semanas = semanasDePeso(leituras);
+  const atual = Number(leituras[leituras.length - 1].valor);
+  const ultimas4 = semanas.slice(-4);
+  const media4 = ultimas4.reduce((s, w) => s + w.media, 0) / ultimas4.length;
+  const semanaAtual = semanas[semanas.length - 1];
+  const anterior = [...semanas].reverse().find((w) => w.chave !== semanaAtual.chave);
+  const varSemana = anterior ? semanaAtual.media - anterior.media : 0;
+  const primeira = Number(leituras[0].valor);
+
+  const limite = limitePesoPeriodo(estado.pesoPeriodo);
+  const noPeriodo = limite ? leituras.filter((l) => l.data >= limite) : leituras;
+  const vals = noPeriodo.map((l) => Number(l.valor));
+  const minimo = vals.length ? Math.min(...vals) : atual;
+  const maximo = vals.length ? Math.max(...vals) : atual;
+
+  const alvo = dados?.alvo;
+  const tiles = [
+    [`${fmtPeso(atual)} kg`, "peso atual"],
+    [`${fmtPeso(media4)} kg`, "média das últimas 4 semanas"],
+    [`${formatarVariacao(varSemana)} kg`, "variação na semana"],
+    [`${formatarVariacao(atual - primeira)} kg`, "desde a primeira pesagem"],
+    [`${fmtPeso(minimo)} / ${fmtPeso(maximo)}`, "mínimo / máximo do período"],
+  ];
+  if (alvo !== null && alvo !== undefined) {
+    const diff = Math.round((atual - Number(alvo)) * 10) / 10;
+    tiles.push([
+      `${fmtPeso(Math.abs(diff))} kg`,
+      diff > 0 ? "até o alvo" : "abaixo do alvo",
+    ]);
+  }
+
+  $("#stats-habito").innerHTML = tiles
+    .map(
+      ([valor, rotulo]) =>
+        `<div class="stat"><span class="stat-valor">${esc(valor)}</span><span class="stat-rotulo">${esc(
+          rotulo
+        )}</span></div>`
+    )
+    .join("");
+
+  const periodos = PESO_PERIODOS.map(
+    ([id, rot]) =>
+      `<button type="button" class="botao-fantasma${estado.pesoPeriodo === id ? " ativo" : ""}" data-peso-periodo="${id}" aria-pressed="${
+        estado.pesoPeriodo === id
+      }">${rot}</button>`
+  ).join("");
+
+  const semanasPeriodo = semanas.filter((w) => !limite || w.fim >= limite);
+  const grafico =
+    noPeriodo.length >= 3
+      ? svgPeso(noPeriodo, semanasPeriodo, alvo)
+      : `<ul class="peso-lista">${noPeriodo
+          .slice()
+          .reverse()
+          .map(
+            (l) =>
+              `<li><span>${l.data.split("-").reverse().slice(0, 2).join("/")}</span><strong>${fmtPeso(
+                l.valor
+              )} kg</strong></li>`
+          )
+          .join("")}</ul>`;
+
+  $("#heatmap").innerHTML = `
+    <div class="peso-periodos" role="group" aria-label="Período do gráfico">${periodos}</div>
+    ${grafico}
+    ${tabelaPeso(semanas, limite)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -662,90 +1840,119 @@ function listaSlots(slots) {
 }
 
 function renderHabitos(pais) {
-  if (!pais.length) {
-    $("#habitos-lista").innerHTML = `<li class="vazio suave">Nenhum hábito.</li>`;
-    return;
-  }
+  const checks = pais.filter((h) => h.log_mode === "check" && h.active);
+  const normais = pais.filter((h) => h.log_mode !== "check");
 
-  $("#habitos-lista").innerHTML = pais
-    .map(
-      (h) => `<li class="gestao-item${h.active ? "" : " off"}">
+  $("#habitos-check-lista").innerHTML = checks.length
+    ? checks.map((h) => `<li class="gestao-item${h.active ? "" : " off"}">
         <div class="gestao-texto">
           <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}</strong>
-          <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(
-        h.unit
-      )}${h.default_value ? ` · padrão ${fmt(h.default_value)}` : ""} · ${esc(metaTexto(h))}</span>
+          <span class="suave">${h.active ? "ativo" : "inativo"} · pergunta sim/não</span>
         </div>
         <div class="acoes-linha">
-          <button class="botao-fantasma" type="button" data-habito-editar="${esc(h.id)}">editar</button>
-          <button class="botao-fantasma" type="button"
+          <button class="botao-fantasma" type="button" data-check-editar="${esc(h.id)}">editar</button>
+          ${
+            HABITOS_FIXOS.has(h.id)
+              ? `<span class="selo">fixo</span>`
+              : `<button class="botao-fantasma" type="button"
                   data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
             ${h.active ? "desativar" : "ativar"}
           </button>
-          <button class="botao-fantasma perigo" type="button" data-habito-del="${esc(h.id)}">excluir</button>
+          <button class="botao-fantasma perigo" type="button" data-habito-del="${esc(h.id)}">excluir</button>`
+          }
         </div>
-      </li>`
-    )
-    .join("");
+      </li>`).join("")
+    : `<li class="vazio suave">Nenhuma pergunta ainda.</li>`;
+
+  $("#habitos-lista").innerHTML = normais.length
+    ? normais.map((h) => `<li class="gestao-item${h.active ? "" : " off"}">
+        <div class="gestao-texto">
+          <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}</strong>
+          <span class="suave">${esc(h.alias ? `/${h.alias}` : h.id)} · ${esc(h.unit)}${h.default_value ? ` · padrão ${fmt(h.default_value)}` : ""} · ${esc(metaTexto(h))}</span>
+        </div>
+        <div class="acoes-linha">
+          <button class="botao-fantasma" type="button" data-habito-editar="${esc(h.id)}">editar</button>
+          ${
+            HABITOS_FIXOS.has(h.id)
+              ? `<span class="selo">fixo</span>`
+              : `<button class="botao-fantasma" type="button"
+                  data-habito-toggle="${esc(h.id)}" data-ativo="${h.active ? "1" : "0"}">
+            ${h.active ? "desativar" : "ativar"}
+          </button>
+          <button class="botao-fantasma perigo" type="button" data-habito-del="${esc(h.id)}">excluir</button>`
+          }
+        </div>
+      </li>`).join("")
+    : `<li class="vazio suave">Nenhum hábito.</li>`;
 }
 
-function renderLembretesGestao(pais) {
-  if (!pais.length) {
+function renderLembretesGestao() {
+  const seletor = $("#seletor-lembrete-habito");
+  const habitosAtivos = (estado.habitos ?? []).filter((h) => h.active && !h.parent_id);
+  if (seletor) {
+    const atual = seletor.value || habitosAtivos[0]?.id || "";
+    seletor.innerHTML = habitosAtivos
+      .map(
+        (h) =>
+          `<option value="${esc(h.id)}"${h.id === atual ? " selected" : ""}>${esc(
+            `${h.emoji ? h.emoji + " " : ""}${h.label}`
+          )}</option>`
+      )
+      .join("");
+    seletor.disabled = !habitosAtivos.length;
+  }
+
+  const habitId = seletor?.value || "";
+  const h = (estado.habitos ?? []).find((x) => x.id === habitId) || null;
+  const filtrados = (estado.lembretes ?? []).filter((l) => l.habit_id === habitId);
+
+  if (!h) {
     $("#lembretes").innerHTML = `<li class="vazio suave">Nenhum hábito.</li>`;
     return;
   }
 
-  const porHabito = new Map();
-  for (const l of estado.lembretes ?? []) {
-    const lista = porHabito.get(l.habit_id) ?? [];
-    lista.push(l);
-    porHabito.set(l.habit_id, lista);
-  }
+  const horas = [];
+  for (let i = 7; i <= 22; i++) horas.push(`${String(i).padStart(2, "0")}:00`);
 
-  $("#lembretes").innerHTML = pais
-    .map((h) => {
-      const rows = porHabito.get(h.id) ?? [];
-      const ativos = rows
-        .filter((r) => r.active)
-        .map((r) => r.slot)
-        .sort();
-      const resumo = !rows.length
-        ? "sem lembrete"
-        : !ativos.length
-        ? `desligado (${rows.length} horário${rows.length === 1 ? "" : "s"})`
-        : `${ativos.length} horário${ativos.length === 1 ? "" : "s"} · ${listaSlots(ativos)}`;
+  const rows = filtrados;
+  const ativos = new Set(rows.filter((r) => r.active).map((r) => r.slot));
+  const resumo = !ativos.size
+    ? "sem lembrete ligado"
+    : `${ativos.size} horário${ativos.size === 1 ? "" : "s"} ligado${ativos.size === 1 ? "" : "s"}`;
 
-      const botaoAtivo = rows.length
-        ? `<button class="botao-fantasma" type="button"
-             data-lembrete-ativo="${esc(h.id)}" data-ativo="${ativos.length ? "1" : "0"}">
-             ${ativos.length ? "desligar" : "ligar"}
-           </button>`
-        : "";
+  const grade = horas.map((slot) => {
+    const on = ativos.has(slot);
+    return `<button type="button" class="hora-btn${on ? " ativa" : ""}" data-lembrete-slot="${esc(h.id)}" data-slot="${slot}" aria-pressed="${on ? "true" : "false"}">${slot}</button>`;
+  }).join();
 
-      const avisoHabito = h.active
-        ? ""
-        : `<span class="suave"> · hábito desativado</span>`;
-
-      return `<li class="gestao-item">
-        <div class="gestao-texto">
-          <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}${avisoHabito}</strong>
-          <span class="suave">${esc(resumo)}</span>
-        </div>
-        ${botaoAtivo}
-        <form class="linha-form" data-lembrete-form="${esc(h.id)}">
-          <input name="spec" placeholder="07:00-21:00/60 ou 11:30"
-                 aria-label="Novo horário de ${esc(h.label)}" />
-          <button class="botao-fantasma" type="submit">salvar</button>
-        </form>
-      </li>`;
-    })
-    .join("");
+  $("#lembretes").innerHTML = `<li class="gestao-item lembrete-card">
+    <div class="gestao-texto">
+      <strong>${iconeHabitHtml(h, "icone-inline")} ${esc(h.label)}</strong>
+      <span class="suave">${esc(resumo)}</span>
+    </div>
+    <div class="grade-horas" aria-label="Horários de ${esc(h.label)}">${grade}</div>
+    <div class="acoes-linha">
+      <button class="botao-fantasma" type="button" data-lembrete-limpar="${esc(h.id)}">Desmarcar todos</button>
+    </div>
+  </li>`;
 }
 
 function renderAjustes() {
   const pais = (estado.habitos ?? []).filter((h) => !h.parent_id);
   renderHabitos(pais);
-  renderLembretesGestao(pais);
+  renderLembretesGestao();
+  preencherFormPeso();
+}
+
+function preencherFormPeso() {
+  const form = document.getElementById("form-peso");
+  if (!form) return;
+  const p = estado.peso;
+  form.ativo.value = p?.ativo ? "1" : "0";
+  form.dia_semana.value = p?.dia_sugerido ? String(p.dia_sugerido) : "";
+  form.lembrete.value = p?.lembrete ? "1" : "0";
+  form.horario.value = p?.horario || "07:30";
+  form.alvo.value = p?.alvo !== null && p?.alvo !== undefined ? fmtPeso(p.alvo) : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -785,29 +1992,45 @@ async function comTrava(acao) {
   }
 }
 
-async function registrar(habitId, valor, nota) {
+async function registrar(habitId, valor, nota, resposta = null) {
   const corpo = {
     habit_id: habitId,
     value: valor,
     idempotency_key: `pwa:${crypto.randomUUID()}`,
   };
   if (nota) corpo.note = nota;
+  if (resposta) corpo.resposta = resposta;
   return api("/api/events", { method: "POST", body: JSON.stringify(corpo) });
 }
 
-async function registrarSessao(item, nota) {
+async function registrarSessao(item, nota, kmPersonalizado = null) {
   const sessao = `ses_${crypto.randomUUID()}`;
   // O pai carrega a primeira unidade (min) e os filhos o resto (km).
   for (const alvo of [item, ...item.filhos]) {
+    let valor = Number(alvo.default_value) > 0 ? Number(alvo.default_value) : 1;
+    if (kmPersonalizado !== null && alvo.unit === "km") valor = kmPersonalizado;
     const corpo = {
       habit_id: alvo.id,
-      value: Number(alvo.default_value) > 0 ? Number(alvo.default_value) : 1,
+      value: valor,
       session_id: sessao,
       idempotency_key: `pwa:${crypto.randomUUID()}`,
     };
     if (nota) corpo.note = nota;
     await api("/api/events", { method: "POST", body: JSON.stringify(corpo) });
   }
+}
+
+async function registrarCorrida(item, km, nota) {
+  const alvo = kmAlvo(item);
+  if (!alvo) throw new Error("hábito de distância não encontrado");
+  const corpo = {
+    habit_id: alvo.id,
+    value: km,
+    session_id: `ses_${crypto.randomUUID()}`,
+    idempotency_key: `pwa:${crypto.randomUUID()}`,
+  };
+  if (nota) corpo.note = nota;
+  return api("/api/events", { method: "POST", body: JSON.stringify(corpo) });
 }
 
 function notaDoCartao(habitId) {
@@ -817,6 +2040,22 @@ function notaDoCartao(habitId) {
 }
 
 $("#cartoes").addEventListener("click", (ev) => {
+  const irAjustes = ev.target.closest("[data-ir-ajustes]");
+  if (irAjustes) {
+    document.querySelector('[data-aba="ajustes"]')?.click();
+    return;
+  }
+
+  const monitor = ev.target.closest("[data-monitor]");
+  if (monitor) {
+    if (monitor.dataset.monitor === "finalizar") {
+      comTrava(finalizarMonitor);
+    } else {
+      iniciarMonitor();
+    }
+    return;
+  }
+
   const toggle = ev.target.closest("[data-nota-toggle]");
   if (toggle) {
     const id = toggle.dataset.notaToggle;
@@ -830,18 +2069,44 @@ $("#cartoes").addEventListener("click", (ev) => {
     return;
   }
 
-  const botao = ev.target.closest("[data-add], [data-sessao]");
+  const botao = ev.target.closest("[data-add], [data-sessao], [data-corrida]");
   if (!botao) return;
+
+  if (botao.dataset.corrida) {
+    const id = botao.dataset.corrida;
+    const km = Number(botao.dataset.valor) || 5;
+    const nota = notaDoCartao(id);
+    comTrava(async () => {
+      const linha = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
+      if (!linha) throw new Error("hábito não encontrado");
+      await registrarCorrida(linha.item, km, nota);
+      aviso(`Corrida registrada: ${fmt(km)} km`);
+      await carregarHoje();
+      estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
+    });
+    return;
+  }
 
   if (botao.dataset.add) {
     const id = botao.dataset.add;
     const valor = Number(botao.dataset.valor);
+    const resposta = botao.dataset.resposta || null;
     const nota = notaDoCartao(id);
     comTrava(async () => {
-      await registrar(id, valor, nota);
+      try {
+        await registrar(id, valor, nota, resposta);
+      } catch (e) {
+        if (String(e.message || "").includes("já registrado")) {
+          aviso(e.message);
+          await carregarHoje();
+          return;
+        }
+        throw e;
+      }
       const antes = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
       const unidade = antes?.item?.unit || "";
-      let msg = `+${fmt(valor)} ${unidade}`.trim();
+      let msg = resposta === "nao" ? "Resposta: Não" : `+${fmt(valor)} ${unidade}`.trim();
       await carregarHoje();
       const depois = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
       if (depois?.bateu && !antes?.bateu) msg += " · meta batida!";
@@ -869,6 +2134,116 @@ $("#cartoes").addEventListener("click", (ev) => {
 });
 
 $("#cartoes").addEventListener("submit", (ev) => {
+  const pesoForm = ev.target.closest("[data-peso-form]");
+  if (pesoForm) {
+    ev.preventDefault();
+    const id = pesoForm.dataset.pesoForm;
+    const campo = pesoForm.querySelector("[data-peso-valor]");
+    const campoData = pesoForm.querySelector("[data-peso-data]");
+    const valor = Number(String(campo.value).replace(",", ".").trim());
+    if (!Number.isFinite(valor) || valor < 20 || valor > 400) {
+      // Mantém o que foi digitado para a pessoa corrigir.
+      aviso("Digite um peso entre 20 e 400 kg.", "erro");
+      return;
+    }
+    const hoje = dataHojeIso();
+    const dataEscolhida = campoData && campoData.value ? campoData.value : null;
+    if (dataEscolhida && dataEscolhida > hoje) {
+      aviso("A data não pode ser no futuro.", "erro");
+      return;
+    }
+    const anterior = (estado.peso?.leituras ?? []).slice(-1)[0] ?? null;
+    comTrava(async () => {
+      const corpo = {
+        habit_id: id,
+        value: valor,
+        idempotency_key: `pwa:${crypto.randomUUID()}`,
+      };
+      if (dataEscolhida && dataEscolhida !== hoje) {
+        corpo.occurred_at = Math.floor(
+          Date.parse(`${dataEscolhida}T12:00:00-03:00`) / 1000
+        );
+      }
+      try {
+        await api("/api/events", {
+          method: "POST",
+          body: JSON.stringify(corpo),
+        });
+      } catch (e) {
+        aviso(e.message, "erro");
+        return;
+      }
+      campo.value = "";
+      if (campoData) campoData.value = "";
+      await carregarPeso();
+      await carregarHoje();
+      estado.progressoCarregada = false;
+      if (dataEscolhida && dataEscolhida !== hoje) {
+        aviso(
+          `${fmtPeso(valor)} kg registrado em ${dataEscolhida.split("-").reverse().join("/")}`
+        );
+        return;
+      }
+      let msg = `${fmtPeso(valor)} kg registrado`;
+      if (anterior) {
+        const diff = Math.round((valor - Number(anterior.valor)) * 10) / 10;
+        msg +=
+          diff === 0
+            ? " · igual à pesagem anterior"
+            : ` · ${fmtPeso(Math.abs(diff))} kg ${diff > 0 ? "a mais" : "a menos"} que a pesagem anterior`;
+      }
+      aviso(msg);
+    });
+    return;
+  }
+
+  const gpsEdit = ev.target.closest("[data-gps-edit]");
+  if (gpsEdit) {
+    ev.preventDefault();
+    const id = gpsEdit.dataset.gpsEdit;
+    const campo = gpsEdit.querySelector("input");
+    const valor = Number(String(campo.value).replace(",", "."));
+    if (!id) return;
+    if (!Number.isFinite(valor) || valor <= 0) {
+      aviso("Digite uma distância maior que zero.", "erro");
+      return;
+    }
+    comTrava(async () => {
+      await api(`/api/events/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ value: valor }),
+      });
+      aviso(`Distância corrigida: ${fmt(valor)} km`);
+      await carregarHoje();
+      estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
+    });
+    return;
+  }
+
+  const sessaoForm = ev.target.closest("[data-sessao-form]");
+  if (sessaoForm) {
+    ev.preventDefault();
+    const id = sessaoForm.dataset.sessaoForm;
+    const campo = sessaoForm.querySelector("input");
+    const km = Number(String(campo.value).replace(",", "."));
+    if (!Number.isFinite(km) || km <= 0) {
+      aviso("Digite a distância em km.", "erro");
+      return;
+    }
+    const nota = notaDoCartao(id);
+    comTrava(async () => {
+      const linha = (estado.hoje?.habitos ?? []).find((l) => l.item.id === id);
+      if (!linha) throw new Error("hábito não encontrado");
+      await registrarCorrida(linha.item, km, nota);
+      aviso(`Corrida registrada: ${fmt(km)} km`);
+      await carregarHoje();
+      estado.semanaCarregada = false;
+      estado.progressoCarregada = false;
+    });
+    return;
+  }
+
   const form = ev.target.closest("[data-add-form]");
   if (!form) return;
   ev.preventDefault();
@@ -918,23 +2293,220 @@ $("#eventos").addEventListener("click", (ev) => {
 $("#seletor-habito").addEventListener("change", (ev) => {
   estado.statsHabito = ev.target.value;
   estado.diaDetalhe = null;
+  estado.treinoDetalhe = null;
   renderProgresso();
 });
 
 $("#exportar").addEventListener("click", () => {
-  window.location.href = "/api/export.csv?days=365";
+  window.location.href = "/api/export.csv?days=3650";
+});
+
+$("#exportar-habito").addEventListener("click", () => {
+  const id = estado.statsHabito;
+  if (!id) return;
+  window.location.href = `/api/export.csv?days=3650&habit=${encodeURIComponent(id)}`;
+});
+
+function ligarToggleDica(idBotao, idDica) {
+  const btn = document.getElementById(idBotao);
+  const dica = document.getElementById(idDica);
+  if (!btn || !dica) return;
+  btn.addEventListener("click", () => {
+    const abrir = dica.hidden;
+    dica.hidden = !abrir;
+    btn.setAttribute("aria-expanded", String(abrir));
+  });
+}
+
+ligarToggleDica("btn-toggle-explicacao-exportar", "explicacao-exportar");
+ligarToggleDica("btn-toggle-explicacao-backup", "explicacao-backup");
+ligarToggleDica("btn-toggle-explicacao-peso", "explicacao-peso");
+
+$("#form-peso").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const corpo = {
+    ativo: f.ativo.value === "1",
+    dia_semana: f.dia_semana.value === "" ? null : Number(f.dia_semana.value),
+    lembrete: f.lembrete.value === "1",
+    horario: f.horario.value || "07:30",
+    alvo:
+      String(f.alvo.value).trim() === ""
+        ? null
+        : Number(String(f.alvo.value).replace(",", ".")),
+  };
+  comTrava(async () => {
+    estado.peso = await api("/api/peso/config", {
+      method: "PUT",
+      body: JSON.stringify(corpo),
+    });
+    aviso("Configuração de peso salva.");
+    await carregarHoje();
+    estado.progressoCarregada = false;
+    renderAjustes();
+  });
+});
+
+$("#importar").addEventListener("click", () => {
+  aviso("Importação de histórico (CSV) ainda não está disponível.");
+});
+
+$("#btn-toggle-eventos").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("#btn-toggle-eventos");
+  if (!btn) return;
+  const eventos = document.getElementById("eventos");
+  const aberto = eventos ? eventos.hidden !== true : false;
+  const novo = !aberto;
+  if (eventos) eventos.hidden = !novo;
+  btn.textContent = novo ? "▾" : "▸";
+  btn.setAttribute("aria-expanded", String(novo));
+});
+
+$("#retomar-treino").addEventListener("click", (ev) => {
+  const botao = ev.target.closest("[data-retomar]");
+  if (!botao) return;
+  const dados = lerCheckpoint();
+  if (!dados) {
+    fecharDialogoRetomar();
+    return;
+  }
+  if (botao.dataset.retomar === "continuar") {
+    comTrava(async () => {
+      fecharDialogoRetomar();
+      iniciarMonitor(dados);
+    });
+  } else if (botao.dataset.retomar === "salvar") {
+    comTrava(() => salvarCheckpointAgora(dados));
+  } else {
+    descartarCheckpoint();
+  }
 });
 
 $("#heatmap").addEventListener("click", (ev) => {
+  const periodo = ev.target.closest("[data-peso-periodo]");
+  if (periodo) {
+    estado.pesoPeriodo = periodo.dataset.pesoPeriodo;
+    renderProgresso();
+    return;
+  }
+  const irHoje = ev.target.closest("[data-ir-hoje]");
+  if (irHoje) {
+    document.querySelector('[data-aba="hoje"]')?.click();
+    return;
+  }
   const dia = ev.target.closest("[data-data]");
-  if (!dia) return;
+  if (!dia) {
+    const prev = ev.target.closest("#cal-prev");
+    const next = ev.target.closest("#cal-next");
+    const ver = ev.target.closest("#cal-ver-ano");
+    if (prev || next) {
+      moverMes((prev ? -1 : 1) * (estado.verAno ? 12 : 1));
+      renderProgresso();
+      return;
+    }
+    if (ver) {
+      estado.verAno = !estado.verAno;
+      renderProgresso();
+    }
+    return;
+  }
   const data = dia.dataset.data;
+  const hab = habitoStats();
+
+  if (ehCorrida(hab)) {
+    const treinoId = dia.dataset.treino;
+    if (treinoId) {
+      comTrava(async () => {
+        const [dados, diaDados] = await Promise.all([
+          api(`/api/treinos/${encodeURIComponent(treinoId)}`),
+          api(`/api/hoje?date=${encodeURIComponent(data)}`),
+        ]);
+        estado.treinoDetalhe = dados.treino;
+        estado.diaDetalhe = diaDados;
+        renderDiaDetalhe();
+        $("#dia-detalhe").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      return;
+    }
+    estado.treinoDetalhe = null;
+  }
+
   comTrava(async () => {
     const dados = await api(`/api/hoje?date=${encodeURIComponent(data)}`);
     estado.diaDetalhe = dados;
     renderDiaDetalhe();
     $("#dia-detalhe").scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
+});
+
+$("#dia-detalhe").addEventListener("click", (ev) => {
+  const botao = ev.target.closest("[data-gpx]");
+  if (!botao) return;
+  const treino = estado.treinoDetalhe;
+  if (!treino || treino.id !== botao.dataset.gpx) return;
+  const M = mt();
+  if (!M) return;
+
+  const nome = `Treino ${treino.local_date}`;
+  const texto = M.gpx({ nome, coords: treino.coords ?? [], inicio: treino.started_at });
+  const blob = new Blob([texto], { type: "application/gpx+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `treino-${treino.local_date}.gpx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  aviso("GPX exportado.");
+});
+
+$("#skin-toggles").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-skin]");
+  if (!btn) return;
+  const id = btn.dataset.skin;
+  if (id && id === estado.skinTreino) {
+    estado.skinTreino = null;
+    try { localStorage.removeItem("habitos_skin_treino"); } catch { /* localStorage indisponivel */ }
+  } else if (id) {
+    estado.skinTreino = id;
+    try { localStorage.setItem("habitos_skin_treino", id); } catch { /* ignora */ }
+  }
+  renderProgresso();
+});
+
+$("#btn-toggle-dica-treino").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("#btn-toggle-dica-treino");
+  if (!btn) return;
+  const dica = document.getElementById("dica-progresso");
+  const visivel = dica ? dica.hidden !== true : false;
+  const novo = !visivel;
+  if (dica) dica.hidden = !novo;
+  btn.setAttribute("aria-expanded", String(novo));
+});
+
+$("#btn-toggle-explicacao-quant").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("#btn-toggle-explicacao-quant");
+  if (!btn) return;
+  const dica = document.querySelector("#explicacao-quant");
+  const visivel = dica ? dica.hidden !== true : false;
+  const novo = !visivel;
+  if (dica) dica.hidden = !novo;
+  btn.setAttribute("aria-expanded", String(novo));
+});
+
+$("#btn-toggle-explicacao-lembretes").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("#btn-toggle-explicacao-lembretes");
+  if (!btn) return;
+  const dica = document.querySelector("#explicacao-lembretes");
+  const visivel = dica ? dica.hidden !== true : false;
+  const novo = !visivel;
+  if (dica) dica.hidden = !novo;
+  btn.setAttribute("aria-expanded", String(novo));
+});
+
+$("#seletor-lembrete-habito").addEventListener("change", (ev) => {
+  renderLembretesGestao();
 });
 
 
@@ -945,15 +2517,168 @@ function limparFormHabito() {
   form.reset();
   form.querySelector("input[name=id]").value = "";
   const sel = form.querySelector("select[name=meta_tipo]");
-  if (sel) sel.value = "days";
+  if (sel) sel.value = "none";
   $("#titulo-form-habito").textContent = "Novo hábito";
   $("#btn-salvar-habito").textContent = "Criar hábito";
   const btn = $("#cancelar-edicao-habito");
   if (btn) btn.hidden = true;
+  syncFormHabito();
 }
+
+function limparFormCheck() {
+  const form = $("#form-check");
+  if (!form) return;
+  form.reset();
+  form.querySelector("input[name=id]").value = "";
+  $("#btn-salvar-check").textContent = "Salvar pergunta";
+  const btn = $("#cancelar-edicao-check");
+  if (btn) btn.hidden = true;
+}
+
+function preencherFormHabito(h) {
+  const form = $("#form-habito");
+  if (!form) return;
+  form.querySelector("input[name=id]").value = h.id || "";
+  form.querySelector("input[name=label]").value = h.label || "";
+  const unitSel = form.querySelector("select[name=unit]");
+  if (unitSel) unitSel.value = h.unit || "min";
+  form.querySelector("input[name=default_value]").value = h.default_value ?? "";
+  const repRepeat = form.querySelector("select[name=rep_repeat]");
+  if (repRepeat) repRepeat.value = (Array.isArray(h.rep_presets) && h.rep_presets.length === 0) ? "0" : "1";
+  form.querySelector("input[name=emoji]").value = h.emoji || "";
+  const metaTipo = form.querySelector("select[name=meta_tipo]");
+  const metaVal = form.querySelector("input[name=meta]");
+  if (h.meta) {
+    if (h.meta.modo === "sum" && h.meta.periodo === "day") metaTipo.value = "sum_day";
+    else if (h.meta.modo === "sum" && h.meta.periodo === "week") metaTipo.value = "sum_week";
+    else if (h.meta.modo === "sessions") metaTipo.value = "sessions";
+    else metaTipo.value = "days";
+    metaVal.value = h.meta.valor;
+  } else {
+    metaTipo.value = "none";
+    metaVal.value = "";
+  }
+  $("#titulo-form-habito").textContent = "Editar hábito";
+  $("#btn-salvar-habito").textContent = "Salvar";
+  $("#cancelar-edicao-habito").hidden = false;
+  syncFormHabito();
+  form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function preencherFormCheck(h) {
+  const form = $("#form-check");
+  if (!form) return;
+  form.querySelector("input[name=id]").value = h.id || "";
+  form.querySelector("input[name=label]").value = h.label || "";
+  const emojiCheck = form.querySelector("input[name=emoji]");
+  if (emojiCheck) emojiCheck.value = h.emoji || "";
+  const active = form.querySelector("select[name=active]");
+  if (active) active.value = h.active ? "1" : "0";
+  $("#btn-salvar-check").textContent = "Salvar";
+  $("#cancelar-edicao-check").hidden = false;
+  form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function unidadeModoRegistro(unit) {
+  const u = String(unit || "").trim().toLowerCase();
+  return (u === "séries" || u === "series" || u === "repetições" || u === "repeticoes" || u === "reps" || u === "rep") ? "set" : "value";
+}
+function labelDefaultPorUnidade(unit) {
+  const u = String(unit || "").trim().toLowerCase();
+  if (u === "min" || u === "minuto" || u === "minutos") return "Quantos minutos";
+  if (u === "páginas" || u === "paginas" || u === "página" || u === "pagina") return "Quantas páginas";
+  if (u === "ml") return "Quantos ml";
+  if (u === "séries" || u === "series") return "Quantas séries";
+  if (u === "repetições" || u === "repeticoes" || u === "reps" || u === "rep") return "Quantas repetições";
+  if (u === "km") return "Quantos km";
+  if (u === "vezes" || u === "vez") return "Quantas vezes";
+  return u ? `Quantidade (${unit})` : "Quantidade";
+}
+function syncFormHabito() {
+  const form = $("#form-habito");
+  if (!form) return;
+  const unit = form.querySelector('[name="unit"]')?.value || "";
+  const setMode = unidadeModoRegistro(unit) === "set";
+  const lbl = $("#label-default-value");
+  if (lbl) lbl.textContent = setMode ? "Valor padrão (repetições)" : labelDefaultPorUnidade(unit);
+  const campoRep = $("#campo-rep-presets");
+  if (campoRep) campoRep.hidden = !setMode;
+  const metaTipo = form.querySelector('[name="meta_tipo"]')?.value || "none";
+  const campoMeta = $("#campo-meta-valor");
+  if (campoMeta) campoMeta.hidden = metaTipo === "none";
+}
+$("#form-habito")?.querySelector('[name="unit"]')?.addEventListener("change", syncFormHabito);
+$("#form-habito")?.querySelector('[name="meta_tipo"]')?.addEventListener("change", syncFormHabito);
 
 $("#cancelar-edicao-habito").addEventListener("click", () => {
   limparFormHabito();
+});
+$("#cancelar-edicao-check")?.addEventListener("click", () => {
+  limparFormCheck();
+});
+
+$("#form-check")?.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  const dados = new FormData(form);
+  const id = String(dados.get("id") || "").trim();
+  const label = String(dados.get("label") || "").trim();
+  const active = String(dados.get("active") || "1") === "1";
+  const emoji = String(dados.get("emoji") || "").trim();
+  if (!label) return;
+  const corpo = { label, unit: "vez", log_mode: "check", default_value: 1, rep_presets: [], meta: null, emoji };
+  comTrava(async () => {
+    if (id) {
+      await api(`/api/habitos/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ label, active, emoji }) });
+      aviso("Pergunta atualizada.");
+    } else {
+      const r = await api("/api/habitos", { method: "POST", body: JSON.stringify(corpo) });
+      // active default is 1; if user chose inactive, patch
+      if (!active && r?.id) {
+        await api(`/api/habitos/${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify({ active: false }) });
+      }
+      aviso("Pergunta criada.");
+    }
+    limparFormCheck();
+    await recarregarAjustes();
+  });
+});
+
+$("#habitos-check-lista")?.addEventListener("click", (ev) => {
+  const btnDel = ev.target.closest("[data-habito-del]");
+  if (btnDel) {
+    const id = btnDel.dataset.habitoDel;
+    if (!confirm("Excluir esta pergunta definitivamente? Só funciona se não houver registros.")) return;
+    comTrava(async () => {
+      try {
+        await api(`/api/habitos/${encodeURIComponent(id)}`, { method: "DELETE" });
+        aviso("Pergunta excluída.");
+        await recarregarAjustes();
+      } catch (e) {
+        if (e.message !== "nao autorizado") aviso(e.message, "erro");
+      }
+    });
+    return;
+  }
+  const botao = ev.target.closest("[data-habito-toggle]");
+  if (botao) {
+    const id = botao.dataset.habitoToggle;
+    const ativo = botao.dataset.ativo !== "1";
+    comTrava(async () => {
+      await api(`/api/habitos/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ active: ativo }) });
+      aviso(ativo ? "Pergunta ativada." : "Pergunta desativada.");
+      await recarregarAjustes();
+    });
+    return;
+  }
+  const btnEdit = ev.target.closest("[data-check-editar]");
+  if (btnEdit) {
+    const id = btnEdit.dataset.checkEditar;
+    const h = (estado.habitos || []).find((x) => x.id === id);
+    if (!h) return;
+    preencherFormCheck(h);
+    return;
+  }
 });
 
 $("#habitos-lista").addEventListener("click", (ev) => {
@@ -994,31 +2719,7 @@ $("#habitos-lista").addEventListener("click", (ev) => {
     const id = btnEdit.dataset.habitoEditar;
     const h = (estado.habitos || []).find((x) => x.id === id);
     if (!h) return;
-    const form = $("#form-habito");
-    form.querySelector("input[name=id]").value = h.id;
-    form.querySelector("input[name=label]").value = h.label || "";
-    form.querySelector("input[name=unit]").value = h.unit || "";
-    form.querySelector("input[name=default_value]").value =
-      h.default_value != null ? String(h.default_value) : "";
-    form.querySelector("input[name=meta]").value =
-      h.meta && h.meta.valor != null ? String(h.meta.valor) : "";
-    const sel = form.querySelector("select[name=meta_tipo]");
-    if (sel) {
-      if (!h.meta) sel.value = "none";
-      else if (h.meta.modo === "days") sel.value = "days";
-      else if (h.meta.modo === "sessions") sel.value = "sessions";
-      else if (h.meta.periodo === "day") sel.value = "sum_day";
-      else sel.value = "sum_week";
-    }
-    form.querySelector("input[name=emoji]").value = h.emoji || "";
-    const lm = form.querySelector("select[name=log_mode]");
-    if (lm) lm.value = h.log_mode === "set" ? "set" : "value";
-    const rp = form.querySelector("input[name=rep_presets]");
-    if (rp) rp.value = Array.isArray(h.rep_presets) && h.rep_presets.length ? h.rep_presets.join(", ") : "10, 12, 15, 20";
-    $("#titulo-form-habito").textContent = "Editar hábito";
-    $("#btn-salvar-habito").textContent = "Salvar alterações";
-    $("#cancelar-edicao-habito").hidden = false;
-    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    preencherFormHabito(h);
     return;
   }
 });
@@ -1033,15 +2734,13 @@ $("#form-habito").addEventListener("submit", (ev) => {
   const metaRaw = String(dados.get("meta") || "").replace(",", ".").trim();
   const defRaw = String(dados.get("default_value") || "").replace(",", ".").trim();
   const emoji = String(dados.get("emoji") || "").trim();
-  const logMode = String(dados.get("log_mode") || "value") === "set" ? "set" : "value";
-  const repPresetsRaw = String(dados.get("rep_presets") || "");
-  const repPresets = repPresetsRaw
-    .split(/[,\s]+/)
-    .map((x) => Number(x.replace(",", ".")))
-    .filter((x) => Number.isFinite(x) && x > 0);
   if (!label || !unit) return;
 
-  const corpo = { label, unit, log_mode: logMode, rep_presets: [...new Set(repPresets)].slice(0, 12) };
+  const logMode = unidadeModoRegistro(unit);
+  const repRepeat = String(dados.get("rep_repeat") || "1") === "1";
+  const repPresets = logMode === "set" ? (repRepeat ? [10, 12, 15, 20] : []) : [];
+
+  const corpo = { label, unit, log_mode: logMode, rep_presets: repPresets };
   if (emoji) corpo.emoji = emoji;
   else corpo.emoji = "";
 
@@ -1056,7 +2755,7 @@ $("#form-habito").addEventListener("submit", (ev) => {
     corpo.default_value = null;
   }
 
-  const metaTipo = String(dados.get("meta_tipo") || "days");
+  const metaTipo = String(dados.get("meta_tipo") || "none");
   if (metaTipo === "none" || !metaRaw) {
     corpo.meta = null;
   } else {
@@ -1087,132 +2786,119 @@ $("#form-habito").addEventListener("submit", (ev) => {
   });
 });
 
+const _lembretePend = new Map();
+
+function _aplicarSlotsLocal(habitId, slots) {
+  const set = new Set(slots);
+  const outros = (estado.lembretes ?? []).filter((l) => l.habit_id !== habitId);
+  const atuais = (estado.lembretes ?? []).filter((l) => l.habit_id === habitId);
+  const porSlot = new Map(atuais.map((r) => [r.slot, r]));
+  const base = atuais[0] || { habit_id: habitId, prompt: "", weekdays: "1234567", kind: "simple", follow_up_minutes: null, cooldown_minutes: 45, max_skips: 2, additive: 0 };
+  const novas = [];
+  for (const slot of slots) {
+    const ex = porSlot.get(slot);
+    if (ex) novas.push({ ...ex, active: 1 });
+    else novas.push({ ...base, id: `tmp-${habitId}-${slot}`, habit_id: habitId, slot, active: 1 });
+  }
+  // keep inactive rows we know about (not needed for UI, but preserve)
+  for (const r of atuais) {
+    if (!set.has(r.slot)) novas.push({ ...r, active: 0 });
+  }
+  estado.lembretes = [...outros, ...novas];
+}
+
+function _renderCardLembrete(habitId) {
+  const card = Array.from(document.querySelectorAll('#lembretes [data-lembrete-slot]')).find((b) => b.dataset.lembreteSlot === habitId)?.closest('.lembrete-card');
+  const rows = (estado.lembretes ?? []).filter((l) => l.habit_id === habitId);
+  const ativos = new Set(rows.filter((r) => r.active).map((r) => r.slot));
+  // update buttons
+  document.querySelectorAll('#lembretes [data-lembrete-slot]').forEach((btn) => {
+    if (btn.dataset.lembreteSlot !== habitId) return;
+    const on = ativos.has(btn.dataset.slot);
+    btn.classList.toggle("ativa", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  // update resumo
+  if (card) {
+    const resumo = card.querySelector(".gestao-texto .suave");
+    if (resumo) resumo.textContent = ativos.size ? `${ativos.size} horário${ativos.size === 1 ? "" : "s"} ligado${ativos.size === 1 ? "" : "s"}` : "sem lembrete ligado";
+  }
+}
+
+function _agendarSalvarLembrete(habitId, slots) {
+  const prev = _lembretePend.get(habitId);
+  if (prev?.timer) clearTimeout(prev.timer);
+  const snapshot = prev?.snapshot ?? (estado.lembretes ?? []).filter((l) => l.habit_id === habitId).map((r) => ({ ...r }));
+  const versao = (prev?.versao ?? 0) + 1;
+  const timer = setTimeout(async () => {
+    const pend = _lembretePend.get(habitId);
+    if (!pend || pend.versao !== versao) return;
+    pend.timer = null;
+    pend.emVoo = true;
+    try {
+      await api(`/api/lembretes/${encodeURIComponent(habitId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ slots: pend.slots }),
+      });
+      const cur = _lembretePend.get(habitId);
+      if (cur && cur.versao === versao && !cur.timer) _lembretePend.delete(habitId);
+    } catch (e) {
+      const cur = _lembretePend.get(habitId);
+      if (cur && cur.versao === versao) {
+        const outros = (estado.lembretes ?? []).filter((l) => l.habit_id !== habitId);
+        estado.lembretes = [...outros, ...snapshot];
+        _renderCardLembrete(habitId);
+        _lembretePend.delete(habitId);
+      }
+      if (e.message !== "nao autorizado") aviso(e.message, "erro");
+    }
+  }, 300);
+  _lembretePend.set(habitId, { slots: [...slots], timer, snapshot, versao, emVoo: false });
+}
+
 $("#lembretes").addEventListener("click", (ev) => {
-  const botao = ev.target.closest("[data-lembrete-ativo]");
-  if (!botao) return;
-  const id = botao.dataset.lembreteAtivo;
-  const ativo = botao.dataset.ativo !== "1";
-  comTrava(async () => {
-    await api(`/api/lembretes/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify({ ativo }),
-    });
-    aviso(ativo ? "Lembretes ligados." : "Lembretes desligados.");
-    await recarregarAjustes();
-  });
-});
+  const slotBtn = ev.target.closest("[data-lembrete-slot]");
+  if (slotBtn) {
+    const habitId = slotBtn.dataset.lembreteSlot;
+    const slot = slotBtn.dataset.slot;
+    const rows = (estado.lembretes ?? []).filter((l) => l.habit_id === habitId);
+    const ativos = new Set(rows.filter((r) => r.active).map((r) => r.slot));
+    if (ativos.has(slot)) ativos.delete(slot); else ativos.add(slot);
+    const lista = [...ativos].sort();
+    _aplicarSlotsLocal(habitId, lista);
+    _renderCardLembrete(habitId);
+    _agendarSalvarLembrete(habitId, lista);
+    return;
+  }
 
-$("#lembretes").addEventListener("submit", (ev) => {
-  const form = ev.target.closest("[data-lembrete-form]");
-  if (!form) return;
-  ev.preventDefault();
-  const id = form.dataset.lembreteForm;
-  const spec = String(form.querySelector("input[name=spec]").value || "").trim();
-  if (!spec) return;
-
-  const corpo = /[-\/]/.test(spec) ? { faixa: spec } : { slot: spec };
-  comTrava(async () => {
-    await api(`/api/lembretes/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(corpo),
-    });
-    form.reset();
-    aviso("Horário atualizado.");
-    await recarregarAjustes();
-  });
+  const limpar = ev.target.closest("[data-lembrete-limpar]");
+  if (limpar) {
+    const id = limpar.dataset.lembreteLimpar;
+    _aplicarSlotsLocal(id, []);
+    _renderCardLembrete(id);
+    _agendarSalvarLembrete(id, []);
+    return;
+  }
 });
 
 // ---------------------------------------------------------------------------
 // Inicio
 // ---------------------------------------------------------------------------
 
-const TEMAS = ["original", "sky", "blush"];
-const TEMA_KEY = "habitos_tema";
-
-function temaAtual() {
-  const t = localStorage.getItem(TEMA_KEY);
-  return TEMAS.includes(t) ? t : "original";
-}
-
-function corNeveDoTema(tema) {
-  if (tema === "sky") return "#8EAAF0";
-  if (tema === "blush") return "#FDA5F0";
-  return "#8C6240";
-}
-
-function aplicarTema(tema, opts = {}) {
-  const t = TEMAS.includes(tema) ? tema : "original";
-  document.documentElement.dataset.theme = t;
-  if (opts.persist !== false) localStorage.setItem(TEMA_KEY, t);
-  const btn = document.getElementById("tema");
-  if (btn) {
-    const nomes = { original: "Original", sky: "Sky", blush: "Blush" };
-    btn.title = `Paleta: ${nomes[t]} (clique para trocar)`;
-    btn.setAttribute("aria-label", `Paleta: ${nomes[t]}. Clique para trocar.`);
-  }
-  if (opts.reiniciarSnow) iniciarPixelSnow({ force: true });
-}
-
-function ciclarTema() {
-  const atual = temaAtual();
-  const i = TEMAS.indexOf(atual);
-  const prox = TEMAS[(i + 1) % TEMAS.length];
-  aplicarTema(prox, { reiniciarSnow: true });
-}
-
-function iniciarPixelSnow(opts = {}) {
-  const el = document.getElementById("pixel-snow");
-  if (!el) return;
-  const params = new URLSearchParams(location.search);
-  const modo = params.get("snow");
-  if (modo === "off") { el.innerHTML = ""; el.dataset.ok = "off"; return; }
-  if (el.dataset.ok === "1" && !opts.force) return;
-  if (!window.initPixelSnow) {
-    window.addEventListener("load", () => iniciarPixelSnow(opts), { once: true });
-    return;
-  }
-  if (opts.force) { el.innerHTML = ""; delete el.dataset.ok; }
-  const debug = modo === "debug";
-  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  el.dataset.ok = "1";
-  const ctl = window.initPixelSnow(el, {
-    color: corNeveDoTema(temaAtual()),
-    variant: "square",
-    density: debug ? 0.2 : 0.14,
-    speed: debug ? 0.55 : 0.4,
-    wind: 0.04,
-    sway: 0.18,
-    flakeSize: 0.75,
-    pixelSize: 4,
-    depth: 0.4,
-    brightness: debug ? 1 : 0.9,
-    glow: 0.08,
-    twinkle: 0.06,
-    accumulate: false,
-    mouseInteraction: false,
-    intro: !opts.force,
-    fade: 0.06,
-    opacity: debug ? 0.62 : 0.42,
-    lightMode: true,
-  });
-  if (debug) {
-    const ativo = !!ctl;
-    const motivo = !ativo ? (reduce ? "prefers-reduced-motion" : "webgl2-indisponivel") : "ok";
-    const n = ctl?.count?.() ?? 0;
-    setTimeout(() => aviso(`snow ${motivo} · flocos ${n}`, ativo ? "ok" : "erro"), 600);
-    console.info("[pixel-snow]", { ativo, motivo, flocos: n, reduce });
-  }
+// O seletor de fundo antigo da skin Pixel foi removido. Qualquer valor salvo
+// em `habitos_tema` e ignorado e limpo para nao voltar a ser aplicado.
+try {
+  localStorage.removeItem("habitos_tema");
+} catch {
+  // localStorage indisponivel
 }
 
 (async function iniciar() {
-  aplicarTema(temaAtual(), { persist: false });
-  const temaBtn = document.getElementById("tema");
-  if (temaBtn) temaBtn.addEventListener("click", ciclarTema);
-  iniciarPixelSnow();
   try {
     await api("/api/me");
     mostrarApp();
     await carregarTudo();
+    retomarTreinoSeHouver();
   } catch {
     mostrarLogin();
   }

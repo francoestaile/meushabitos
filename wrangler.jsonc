@@ -28,7 +28,8 @@
   // em `.dev.vars` (local).
   "vars": {
     "TIMEZONE": "America/Sao_Paulo",
-    "WATER_TARGET": "2500"
+    "WATER_TARGET": "2500",
+    "WATER_TAP_GUARD_SECONDS": "60"
   },
 
   // Cron do Cloudflare roda SEMPRE em UTC. A cada 10 minutos, o dia inteiro:

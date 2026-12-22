@@ -38,7 +38,7 @@ interface Callback {
 interface Dados {
   nome?: string;
   unidade?: string;
-  log_mode?: "value" | "set";
+  log_mode?: "value" | "set" | "check";
   rep_presets?: number[];
   meta?: habitos.Meta | null;
 }
@@ -70,15 +70,18 @@ function parseMeta(texto: string): habitos.Meta | null {
   const resto = m[2].trim();
 
   let periodo: "day" | "week" = "day";
-  let modo: "sum" | "sessions" = "sum";
+  let modo: "sum" | "sessions" | "days" = "sum";
 
-  if (/^(sessao|sessoes)$/.test(resto) || /sess.*semana|semana.*sess/.test(resto)) {
+  if (/^(dia|dias)$/.test(resto) || /dia.*semana|semana.*dia/.test(resto)) {
+    periodo = "week";
+    modo = "days";
+  } else if (/^(sessao|sessoes)$/.test(resto) || /sess.*semana|semana.*sess/.test(resto)) {
     periodo = "week";
     modo = "sessions";
   } else if (/^(semana|semanal|sem)$/.test(resto)) {
     periodo = "week";
   } else if (resto && !/^(dia|diaria|diario|d)$/.test(resto)) {
-    throw new ErroHabitoCmd("Período inválido. Use dia, semana ou sessoes.");
+    throw new ErroHabitoCmd("Per?odo inv?lido. Use dia, semana, dias ou sessoes.");
   }
 
   if (!Number.isFinite(valor) || valor <= 0) {
@@ -268,12 +271,13 @@ async function pedirModo(env: Env, chatId: string, dados: Dados): Promise<void> 
     env,
     chatId,
     [
-      "🆕 Novo hábito (3/6)",
+      "?? Novo h?bito (3/6)",
       `Unidade: ${dados.unidade}`,
       "Modo de registro:",
       "1) valor normal",
-      "2) por série (cada toque = 1 série; você informa repetições)",
-      "Responda 1 ou 2.",
+      "2) por s?rie (cada toque = 1 s?rie)",
+      "3) pergunta (sim ou n?o) ? 1 registro por dia",
+      "Responda 1, 2 ou 3.",
     ].join("\n"),
     BOTOES_CANCELAR
   );
@@ -366,7 +370,12 @@ export async function continuar(
 
     if (pend.step === "modo") {
       const v = semAcento(t);
-      if (/^(2|serie|series|por serie|s)$/.test(v)) {
+      if (/^(3|check|pergunta|simnao|sim nao|sim\/nao|s\/n)$/.test(v)) {
+        dados.log_mode = "check";
+        dados.rep_presets = [];
+        dados.unidade = dados.unidade || "vez";
+        await pedirMeta(env, chatId, dados);
+      } else if (/^(2|serie|series|por serie|s)$/.test(v)) {
         dados.log_mode = "set";
         dados.rep_presets = [10, 12, 15, 20];
         await pedirPresets(env, chatId, dados);
@@ -375,7 +384,7 @@ export async function continuar(
         dados.rep_presets = [];
         await pedirMeta(env, chatId, dados);
       } else {
-        throw new ErroHabitoCmd("Responda 1 para valor normal ou 2 para por série.");
+        throw new ErroHabitoCmd("Responda 1 (valor), 2 (s?rie) ou 3 (pergunta sim/n?o).");
       }
       return;
     }
@@ -393,7 +402,11 @@ export async function continuar(
     }
 
     if (pend.step === "meta") {
-      dados.meta = parseMeta(t);
+      let meta = parseMeta(t);
+      if (meta && dados.log_mode === "check") {
+        if (meta.modo === "sum") meta = { ...meta, modo: "days", periodo: "week" };
+      }
+      dados.meta = meta;
       await pedirAlias(env, chatId, dados);
       return;
     }

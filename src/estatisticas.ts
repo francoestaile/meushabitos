@@ -35,6 +35,10 @@ export interface HabitoStats {
   sessoes: number;
   sessoes_semana: number;
   semanas_na_meta: number;
+  /** Pergunta sim/nao desativada: historico continua acessivel no PWA. */
+  inativo: boolean;
+  /** Habito de medida (peso): `total` e a ultima leitura, nunca uma soma. */
+  medida: boolean;
 }
 
 export interface Stats {
@@ -79,9 +83,34 @@ export async function montar(
   const inicio = somarDias(hoje, -(n - 1));
   const fim = hoje;
 
-  const itens = await habitos.menu(env);
+  const ativos = await habitos.menu(env);
+  // Perguntas sim/nao desativadas continuam no seletor: o historico delas e
+  // independente e nao pode sumir quando a pergunta e substituida.
+  const todos = await habitos.todos(env);
+  const inativas = todos.filter(
+    (h) => h.log_mode === "check" && !h.active && !h.parent_id
+  );
+  const idsInativos = new Set(inativas.map((h) => h.id));
+  const itens: habitos.ItemMenu[] = [
+    ...ativos,
+    ...inativas.map((h) => ({
+      id: h.id,
+      label: h.label,
+      alias: h.alias,
+      emoji: h.emoji,
+      unit: h.unit,
+      default_value: h.default_value,
+      log_mode: "check" as const,
+      rep_presets: [],
+      kind: "single" as const,
+      filhos: [],
+      meta: h.meta,
+      medida: false,
+      weigh_weekday: null,
+    })),
+  ];
 
-  const [porDia, porSessao] = await Promise.all([
+  const [porDia, porSessao, medidas] = await Promise.all([
     env.DB.prepare(
       `select local_date, habit_id, coalesce(sum(value), 0) as total
          from event
@@ -101,6 +130,14 @@ export async function montar(
     )
       .bind(inicio, fim)
       .all<{ local_date: string; grupo: string; n: number }>(),
+    env.DB.prepare(
+      `select habit_id, local_date, value from event
+        where habit_id in (select id from habit where kind = 'medida')
+          and local_date between ? and ? and deleted_at is null
+        order by occurred_at asc`
+    )
+      .bind(inicio, fim)
+      .all<{ habit_id: string; local_date: string; value: number }>(),
   ]);
 
   const mapa = new Map<string, DiaStats>();
@@ -115,6 +152,11 @@ export async function montar(
     const dia = mapa.get(r.local_date);
     if (dia) dia.sessoes[r.grupo] = Number(r.n);
   }
+  // Habitos de medida: a ultima leitura do dia substitui a soma.
+  for (const r of medidas.results) {
+    const dia = mapa.get(r.local_date);
+    if (dia) dia.valores[r.habit_id] = Number(r.value);
+  }
 
   const diasArr = [...mapa.values()].sort((a, b) => a.data.localeCompare(b.data));
   const semanas = ultimasSemanas(hoje, 4);
@@ -122,6 +164,28 @@ export async function montar(
   const resumo: HabitoStats[] = itens.map((item) => {
     const meta = item.meta;
     const valores = diasArr.map((d) => d.valores[item.id] ?? 0);
+
+    if (item.medida) {
+      const comLeitura = valores.filter((v) => v > 0);
+      return {
+        id: item.id,
+        label: item.label,
+        emoji: item.emoji,
+        unit: item.unit,
+        kind: item.kind,
+        meta,
+        total: comLeitura.length ? comLeitura[comLeitura.length - 1] : 0,
+        dias_na_meta: comLeitura.length,
+        sequencia: 0,
+        recorde: 0,
+        sessoes: 0,
+        sessoes_semana: 0,
+        semanas_na_meta: 0,
+        inativo: idsInativos.has(item.id),
+        medida: true,
+      };
+    }
+
     const total = valores.reduce((a, b) => a + b, 0);
 
     let diasNaMeta = 0;
@@ -132,15 +196,17 @@ export async function montar(
     let semanasNaMeta = 0;
 
     if (meta && (meta.modo === "sessions" || meta.modo === "days")) {
+      const idsGrupo = [item.id, ...item.filhos.map((f) => f.id)];
       const porSemana = new Map<string, number>();
       for (const d of diasArr) {
         const s =
           meta.modo === "sessions"
             ? d.sessoes[item.id] ?? 0
-            : (d.valores[item.id] ?? 0) > 0
+            : idsGrupo.some((id) => (d.valores[id] ?? 0) > 0)
             ? 1
             : 0;
         if (!s) continue;
+        if (meta.modo === "days") diasNaMeta++;
         const chave = semanaIso(d.data);
         porSemana.set(chave, (porSemana.get(chave) ?? 0) + s);
       }
@@ -221,6 +287,8 @@ export async function montar(
       sessoes: sessoesTotal,
       sessoes_semana: sessoesSemana,
       semanas_na_meta: semanasNaMeta,
+      inativo: idsInativos.has(item.id),
+      medida: false,
     };
   });
 
@@ -233,6 +301,14 @@ export function texto(stats: Stats, dias: number): string {
 
   for (const h of stats.habitos) {
     const emoji = h.emoji ?? "•";
+
+    if (h.medida) {
+      const ultimo = h.total > 0 ? `${fmt(h.total)} ${h.unit}` : "nada ainda";
+      linhas.push(
+        `${emoji} ${h.label}: última leitura ${ultimo} · ${h.dias_na_meta} dia${h.dias_na_meta === 1 ? "" : "s"} com registro`
+      );
+      continue;
+    }
 
     if (h.meta?.modo === "sessions" || h.meta?.modo === "days") {
       const unidade = h.meta.modo === "sessions" ? "sessões" : "dias";
@@ -293,21 +369,29 @@ function campo(v: unknown): string {
 }
 
 /** CSV dos eventos visiveis no periodo (inclui a hora local). */
-export async function csv(env: Env, dias = 365, hojeParam?: string): Promise<string> {
+export async function csv(
+  env: Env,
+  dias = 365,
+  hojeParam?: string,
+  habitId?: string
+): Promise<string> {
   const hoje = hojeParam ?? partesLocais(agoraSeg(), env.TIMEZONE).data;
   const n = Math.max(1, Math.min(3650, Math.floor(Number(dias) || 365)));
   const inicio = somarDias(hoje, -(n - 1));
 
-  const r = await env.DB.prepare(
+  const filtro = habitId ? " and (h.id = ? or h.parent_id = ?)" : "";
+  const consulta = env.DB.prepare(
     `select e.occurred_at, e.local_date, h.label, h.unit, e.value,
             e.session_id, e.source_id, e.note
        from event e
        join habit h on h.id = e.habit_id
-      where e.local_date between ? and ? and e.deleted_at is null
+      where e.local_date between ? and ? and e.deleted_at is null${filtro}
       order by e.occurred_at, e.id`
-  )
-    .bind(inicio, hoje)
-    .all<{
+  );
+  const r = await (habitId
+    ? consulta.bind(inicio, hoje, habitId, habitId)
+    : consulta.bind(inicio, hoje)
+  ).all<{
       occurred_at: number;
       local_date: string;
       label: string;
