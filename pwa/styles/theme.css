@@ -48,15 +48,16 @@
 /* ---------------------------------------------------------------- Claro */
 :root,
 html[data-modo="claro"] {
-  --d-fundo: #E4E9EE;
-  --d-card: #F2F5F8;
-  --d-trilho: #E9EDF1;
-  --d-trilho-forte: #D7DEE5;
-  --d-hover: #DDE4EB;
-  --d-campo: #E9EDF1;
-  --d-texto: #1A2430;
-  --d-texto-2: #566574;
-  --d-divisor: #D7DEE5;
+  --d-fundo: #D8E0E8;
+  --d-card: #F8FAFC;
+  --d-card-borda: 1px solid rgba(20, 28, 36, 0.06);
+  --d-trilho: #E5EBF1;
+  --d-trilho-forte: #D2DCE6;
+  --d-hover: #DCE4EC;
+  --d-campo: #E5EBF1;
+  --d-texto: #141C24;
+  --d-texto-2: #475569;
+  --d-divisor: #D2DCE6;
 
   --d-acento: #8A5A33;
   --d-acento-hover: #764A28;
@@ -70,9 +71,9 @@ html[data-modo="claro"] {
   --d-erro: #A63429;
   --d-erro-fundo: rgba(166, 52, 41, 0.12);
   --d-foco: #8A5A33;
-  --d-veu: rgba(26, 36, 48, 0.45);
+  --d-veu: rgba(20, 28, 36, 0.45);
 
-  --d-nivel-0: #DDE4EB;
+  --d-nivel-0: #DCE4EC;
   --d-nivel-1: #E3CEBB;
   --d-nivel-2: #CFA782;
   --d-nivel-3: #AD7A4E;
@@ -92,6 +93,7 @@ html[data-modo="claro"] {
 html[data-modo="escuro"] {
   --d-fundo: #131A22;
   --d-card: #1A242E;
+  --d-card-borda: 0;
   --d-trilho: #243240;
   --d-trilho-forte: #2E3E4F;
   --d-hover: #293848;

@@ -20,11 +20,26 @@ import {
   semanaIso,
 } from "./tempo";
 
+export interface ItemResumoSemana {
+  id: string;
+  label: string;
+  alias: string | null;
+  emoji: string | null;
+  unit: string;
+  log_mode: "value" | "set" | "check";
+  medida: boolean;
+  dias: number;
+  dias_total: number;
+  sessoes: number;
+  valores: Array<{ id: string; unit: string; semana: number }>;
+}
+
 export interface ResumoSemana {
   semana: string;
   inicio: string;
   fim: string;
   texto: string;
+  itens: ItemResumoSemana[];
 }
 
 export type MotivoResumo =
@@ -68,14 +83,39 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
   const { inicio, fim } = semanaLocal(localDate);
   const progresso = await habitos.progresso(env, localDate);
 
-  const diarios = await env.DB.prepare(
-    `select habit_id, local_date, coalesce(sum(value), 0) as total
-       from event
-      where local_date between ? and ? and deleted_at is null
-      group by habit_id, local_date`
-  )
-    .bind(inicio, fim)
-    .all<{ habit_id: string; local_date: string; total: number }>();
+  const [diarios, contagemSemana] = await Promise.all([
+    env.DB.prepare(
+      `select habit_id, local_date, coalesce(sum(value), 0) as total
+         from event
+        where local_date between ? and ? and deleted_at is null
+        group by habit_id, local_date`
+    )
+      .bind(inicio, fim)
+      .all<{ habit_id: string; local_date: string; total: number }>(),
+    env.DB.prepare(
+      `select coalesce(h.parent_id, h.id) as grupo,
+              count(distinct e.local_date) as dias_total,
+              count(distinct case when e.resposta is null or e.resposta <> 'nao' then e.local_date end) as dias_praticados,
+              count(distinct case when e.session_id is not null then e.session_id end) as sessoes
+         from event e
+         join habit h on h.id = e.habit_id
+        where e.local_date between ? and ? and e.deleted_at is null
+        group by grupo`
+    )
+      .bind(inicio, fim)
+      .all<{ grupo: string; dias_total: number; dias_praticados: number; sessoes: number }>(),
+  ]);
+
+  const porGrupo = new Map(
+    contagemSemana.results.map((r) => [
+      r.grupo,
+      {
+        dias_total: Number(r.dias_total) || 0,
+        dias_praticados: Number(r.dias_praticados) || 0,
+        sessoes: Number(r.sessoes) || 0,
+      },
+    ])
+  );
 
   const porDia = new Map<string, number>();
   for (const r of diarios.results) {
@@ -95,6 +135,7 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
   }
 
   const linhas = [`📊 Semana ${dataCurta(inicio)} a ${dataCurta(fim)}`, ""];
+  const itens: ItemResumoSemana[] = [];
 
   for (const linha of progresso) {
     const item = linha.item;
@@ -104,6 +145,30 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
       .slice(1)
       .filter((v) => v.semana > 0)
       .map((v) => `${numero(v.semana)} ${v.unit}`);
+
+    const statsGrupo = porGrupo.get(item.id) ?? {
+      dias_total: 0,
+      dias_praticados: 0,
+      sessoes: 0,
+    };
+
+    itens.push({
+      id: item.id,
+      label: item.label,
+      alias: item.alias ?? null,
+      emoji: item.emoji ?? null,
+      unit: item.unit,
+      log_mode: item.log_mode,
+      medida: item.medida,
+      dias: statsGrupo.dias_praticados,
+      dias_total: statsGrupo.dias_total,
+      sessoes: statsGrupo.sessoes || linha.sessoes_semana || 0,
+      valores: linha.valores.map((v) => ({
+        id: v.id,
+        unit: v.unit,
+        semana: Number(v.semana) || 0,
+      })),
+    });
 
     if (linha.meta?.modo === "sessions" || linha.meta?.modo === "days") {
       const unidade = linha.meta.modo === "sessions" ? "sessões" : "dias";
@@ -153,6 +218,7 @@ export async function montar(env: Env, localDate: string): Promise<ResumoSemana>
     inicio,
     fim,
     texto: linhas.join("\n"),
+    itens,
   };
 }
 

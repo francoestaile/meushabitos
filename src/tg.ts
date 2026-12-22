@@ -368,12 +368,13 @@ async function textoHoje(env: Env): Promise<string> {
       continue;
     }
 
-    if (item.id === "bike_min") {
+    if (item.id === "bike_km" || item.id === "bike_min") {
       if (r.sessoes > 0) {
         const plural = r.sessoes === 1 ? "sessão" : "sessões";
-        linhas.push(
-          `🚴 Pedal: ${numero(r.bikeMin)} min, ${numero(r.bikeKm)} km (${r.sessoes} ${plural})`
-        );
+        const partes: string[] = [];
+        if (r.bikeKm > 0) partes.push(`${numero(r.bikeKm)} km`);
+        if (r.bikeMin > 0) partes.push(`${numero(r.bikeMin)} min`);
+        linhas.push(`🚴 Pedal: ${partes.join(", ")} (${r.sessoes} ${plural})`);
       } else {
         linhas.push("🚴 Pedal: nada hoje");
       }
@@ -504,8 +505,8 @@ function intencaoDoBotao(acao: string): resposta.Intencao | null {
     case "cno":
       return { tipo: "nao" };
     case "b40":
-      // No passo 2, `sim` grava os valores padrao do habito (40 min / 10 km).
-      return { tipo: "sim" };
+      // Legado: pede os km livres em vez de gravar 40 min / 10 km fixos.
+      return { tipo: "ajustar" };
     case "badj":
       return { tipo: "ajustar" };
     default:

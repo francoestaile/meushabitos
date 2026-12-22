@@ -1066,6 +1066,8 @@ async function criarEvento(req: Request, env: Env): Promise<Response> {
   const sessao =
     typeof corpo.session_id === "string" && corpo.session_id.length > 0
       ? corpo.session_id
+      : habitId === "bike_km" || /^pedal/i.test(habito.label)
+      ? `ses_bike_${crypto.randomUUID()}`
       : null;
 
   if (habito.log_mode === "check") {

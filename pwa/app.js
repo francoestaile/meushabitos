@@ -391,10 +391,29 @@ function resumoSeries(linha) {
   return `${partes.join(" + ")} · ${total} ${sNome}`;
 }
 
+function ehPedal(item) {
+  return (
+    Boolean(item) &&
+    (item.id === "bike_km" ||
+      item.alias === "pedalar" ||
+      /^pedal/i.test(item.label || ""))
+  );
+}
+
 function detalheHoje(linha) {
   if (linha.item.log_mode === "set") return resumoSeries(linha);
   // Sim/Nao ja aparece no estado dos botoes; o contador "1 vez" poluia o card.
   if (linha.item.log_mode === "check") return "";
+  if (ehPedal(linha.item)) {
+    const evs = eventosDoHabitoHoje(linha.item.id);
+    const km = Number(linha.valores?.[0]?.hoje) || 0;
+    if (km <= 0 && !evs.length) return "";
+    const sessoes = new Set(evs.map((e) => e.session_id || e.id)).size;
+    const partes = [];
+    if (km > 0) partes.push(`${fmt(km)} km`);
+    if (sessoes > 0) partes.push(`${sessoes} ${sessoes === 1 ? "sessão" : "sessões"}`);
+    return partes.join(" · ");
+  }
   return linha.valores
     .filter((v) => Number(v.hoje) > 0)
     .map((v) => `${fmt(v.hoje)} ${v.unit}`)
@@ -469,6 +488,12 @@ function cartao(linha) {
       acoes = `<button class="botao" type="button" data-add="${esc(item.id)}" data-valor="1">Sim</button>
         <button class="botao botao-nao" type="button" data-add="${esc(item.id)}" data-valor="1" data-resposta="nao">Não</button>`;
     }
+  } else if (ehPedal(item)) {
+    acoes = `<form class="outro form-pedal-km" data-add-form="${esc(item.id)}">
+      <input type="number" min="0.1" step="any" inputmode="decimal" placeholder="km"
+             aria-label="Quilômetros pedalados" />
+      <button class="botao" type="submit">KM</button>
+    </form>`;
   } else {
     const padrao = Number(item.default_value) > 0 ? Number(item.default_value) : 1;
     const valores = [...new Set([padrao, padrao * 2])];
@@ -1169,19 +1194,146 @@ function formatarSemana(chave) {
   return `${m[1]} - Semana ${Number(m[2])}`;
 }
 
+const CHAVE_OCULTOS_SEMANA = "habitos.semana_ocultos";
+
+function lerOcultosSemana() {
+  try {
+    const bruto = localStorage.getItem(CHAVE_OCULTOS_SEMANA);
+    const lista = bruto ? JSON.parse(bruto) : [];
+    return new Set(Array.isArray(lista) ? lista.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function salvarOcultosSemana(conjunto) {
+  try {
+    localStorage.setItem(CHAVE_OCULTOS_SEMANA, JSON.stringify([...conjunto]));
+  } catch {
+    // armazenamento indisponivel
+  }
+}
+
 function renderSemana(dados) {
-  const enviado = dados.enviado
-    ? `<span class="selo verde">enviado</span>`
-    : `<span class="selo">ainda não enviado</span>`;
+  estado.semanaDados = dados;
+  const temItens = Array.isArray(dados.itens) && dados.itens.length > 0;
+  const periodo = window.SemanaImagem?.textoPeriodo
+    ? window.SemanaImagem.textoPeriodo(dados)
+    : formatarSemana(dados.semana);
 
   $("#semana").innerHTML = `
     <div class="semana-topo">
-      <strong>${esc(formatarSemana(dados.semana))}</strong>
-      ${enviado}
+      <strong>${esc(periodo)}</strong>
     </div>
     <div class="texto-semana-linhas">${esc(dados.texto ?? "").replace(/\n/g, "<br />")}</div>
-    <p class="suave dica">Envio automático: domingo às ${esc(estado.reportSlot)}.</p>
+    <div class="semana-compartilhar">
+      <button id="btn-compartilhar-semana" class="botao" type="button"${temItens ? "" : " disabled"}>
+        Compartilhar resumo da semana
+      </button>
+      <p class="suave dica">Melhor compartilhar no domingo</p>
+    </div>
   `;
+
+  const btn = $("#btn-compartilhar-semana");
+  if (btn) btn.addEventListener("click", () => abrirCompartilharSemana(dados));
+}
+
+function abrirCompartilharSemana(dados) {
+  const dialog = $("#dialogo-compartilhar-semana");
+  const container = $("#compartilhar-conteudo");
+  if (!dialog || !container || !window.SemanaImagem) return;
+
+  const itens = Array.isArray(dados?.itens) ? dados.itens : [];
+  if (!itens.length) {
+    avisar("Nenhum hábito disponível para compartilhar.", true);
+    return;
+  }
+
+  const ocultos = lerOcultosSemana();
+  const linhasHtml = itens
+    .map((item) => {
+      const temAtividade = (Number(item.dias) || 0) > 0 || (Number(item.dias_total) || 0) > 0;
+      const marcado = temAtividade && !ocultos.has(item.id);
+      const frase = window.SemanaImagem.fraseDoHabito(item);
+      return `
+        <label class="item-privacidade">
+          <input type="checkbox" name="habito" value="${esc(item.id)}"${marcado ? " checked" : ""} />
+          <span class="priv-emoji emoji" aria-hidden="true">${esc(item.emoji || "🎯")}</span>
+          <span class="priv-texto">
+            <strong>${esc(item.label)}</strong>
+            <span class="suave">${esc(frase)}</span>
+          </span>
+        </label>
+      `;
+    })
+    .join("");
+
+  container.innerHTML = `
+    <h2 id="compartilhar-titulo" class="titulo-secao">Compartilhar resumo da semana</h2>
+    <p class="suave dica">Escolha quais hábitos aparecem na imagem. Os desmarcados ficam ocultos.</p>
+    <div class="lista-privacidade">${linhasHtml}</div>
+    <p class="suave dica">Melhor compartilhar no domingo</p>
+    <div class="acoes-form acoes-privacidade">
+      <button id="btn-gerar-png-semana" class="botao" type="button">Gerar imagem</button>
+      <button id="btn-cancelar-png-semana" class="botao-fantasma" type="button">Cancelar</button>
+    </div>
+  `;
+
+  const btnGerar = $("#btn-gerar-png-semana");
+  const btnCancelar = $("#btn-cancelar-png-semana");
+  const atualizarBotao = () => {
+    const marcados = container.querySelectorAll('input[name="habito"]:checked').length;
+    btnGerar.disabled = marcados === 0;
+  };
+  atualizarBotao();
+
+  container.querySelectorAll('input[name="habito"]').forEach((chk) => {
+    chk.addEventListener("change", atualizarBotao);
+  });
+
+  btnCancelar.addEventListener("click", () => {
+    if (dialog.open) dialog.close();
+  });
+
+  btnGerar.addEventListener("click", async () => {
+    const idsMarcados = new Set(
+      [...container.querySelectorAll('input[name="habito"]:checked')].map((el) => el.value)
+    );
+    const selecionados = itens.filter((item) => idsMarcados.has(item.id));
+    if (!selecionados.length) return;
+
+    const novosOcultos = new Set(ocultos);
+    for (const item of itens) {
+      const temAtividade = (Number(item.dias) || 0) > 0 || (Number(item.dias_total) || 0) > 0;
+      if (idsMarcados.has(item.id)) novosOcultos.delete(item.id);
+      else if (temAtividade) novosOcultos.add(item.id);
+    }
+    salvarOcultosSemana(novosOcultos);
+
+    const rotuloOriginal = btnGerar.textContent;
+    btnGerar.disabled = true;
+    btnGerar.textContent = "Gerando…";
+    try {
+      const resultado = await window.SemanaImagem.compartilhar(dados, selecionados);
+      if (dialog.open) dialog.close();
+      if (resultado === "baixado") {
+        avisar("Imagem PNG salva no dispositivo.");
+      } else if (resultado === "compartilhado") {
+        avisar("Resumo compartilhado.");
+      }
+    } catch (err) {
+      avisar(err?.message || "Não foi possível gerar a imagem.", true);
+    } finally {
+      btnGerar.textContent = rotuloOriginal;
+      atualizarBotao();
+    }
+  });
+
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
 }
 
 // ---------------------------------------------------------------------------

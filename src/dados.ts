@@ -455,9 +455,9 @@ export async function resumoDoDia(env: Env, localDate: string): Promise<ResumoDi
     totalHoje(env, "bike_min", localDate),
     totalHoje(env, "bike_km", localDate),
     env.DB.prepare(
-      `select count(distinct session_id) as n
+      `select count(distinct coalesce(session_id, id)) as n
          from event
-        where habit_id = 'bike_min' and local_date = ? and deleted_at is null`
+        where habit_id in ('bike_km', 'bike_min') and local_date = ? and deleted_at is null`
     )
       .bind(localDate)
       .first<{ n: number }>(),

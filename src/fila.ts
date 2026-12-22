@@ -46,10 +46,7 @@ export function tecladoCompromisso(id: string): tg.Teclado {
 
 export function tecladoPedalou(id: string): tg.Teclado {
   return {
-    inline_keyboard: [
-      [{ text: "✅ 40 min / 10 km", callback_data: `c:${id}:b40` }],
-      [{ text: "✏️ ajustar", callback_data: `c:${id}:badj` }],
-    ],
+    inline_keyboard: [[{ text: "✏️ informar km", callback_data: `c:${id}:badj` }]],
   };
 }
 

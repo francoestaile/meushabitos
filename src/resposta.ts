@@ -233,15 +233,7 @@ async function sim(
   }
 
   if (c.step === 2 && c.habit_id.startsWith("bike")) {
-    const pai = await db.carregarHabito(env, c.habit_id);
-    const filho = await db.filhoDoHabito(env, c.habit_id);
-    return registrarPedal(
-      env,
-      c,
-      Number(pai?.default_value ?? 40),
-      Number(filho?.default_value ?? 0),
-      p
-    );
+    return pedirAjuste(env, c, p);
   }
 
   if (c.kind === "commitment" && c.step === 1) {
@@ -453,20 +445,11 @@ async function aceitarCompromisso(
 async function registrarPedal(
   env: Env,
   c: db.Checkin,
-  minutos: number,
   km: number,
   p: AplicarParams
 ): Promise<Resultado> {
-  if (!Number.isFinite(minutos) || minutos <= 0 || minutos > 600) {
-    return erro(c, "invalido", "Minutos fora de faixa (1 a 600).", "minutos fora de faixa", false);
-  }
-  if (!Number.isFinite(km) || km < 0 || km > 300) {
+  if (!Number.isFinite(km) || km <= 0 || km > 300) {
     return erro(c, "invalido", "Quilômetros fora de faixa (até 300).", "km fora de faixa", false);
-  }
-
-  const filho = await db.filhoDoHabito(env, c.habit_id);
-  if (km > 0 && !filho) {
-    return erro(c, "invalido", "Esse hábito não registra km.", "sem km", false);
   }
 
   const ok = await db.reivindicarCheckin(env, c.id, "SIM", p.via);
@@ -474,44 +457,27 @@ async function registrarPedal(
     return erro(c, "ja_registrado", "Esse pedal já estava registrado.", "já registrado");
   }
 
-  const sessao = novoId("ses");
-  const lote = [
-    db.eventoStmt(env, {
-      habitId: c.habit_id,
-      valor: minutos,
-      origem: p.via,
-      chave: `${p.chave}:min`,
-      sessaoId: sessao,
-    }),
-  ];
-  if (km > 0 && filho) {
-    lote.push(
+  const sessao = novoId("ses_bike");
+  const alvoId = (await db.carregarHabito(env, "bike_km")) ? "bike_km" : c.habit_id;
+  try {
+    await env.DB.batch([
       db.eventoStmt(env, {
-        habitId: filho.id,
+        habitId: alvoId,
         valor: km,
         origem: p.via,
         chave: `${p.chave}:km`,
         sessaoId: sessao,
-      })
-    );
-  }
-
-  try {
-    await env.DB.batch(lote);
+      }),
+    ]);
   } catch (e) {
     await db.devolverCheckin(env, c.id);
     throw e;
   }
 
-  const texto =
-    km > 0
-      ? `🚴 Pedal registrado: ${minutos} min e ${km} km.`
-      : `🚴 Pedal registrado: ${minutos} min.`;
-
   return {
     ok: true,
     tipo: "pedal",
-    texto,
+    texto: `🚴 Pedal registrado: ${km} km.`,
     toast: "pedal registrado",
     editarOriginal: true,
     checkin: c,
@@ -521,14 +487,14 @@ async function registrarPedal(
 async function ajustar(
   env: Env,
   c: db.Checkin,
-  minutos: number,
+  _minutos: number,
   km: number,
   p: AplicarParams
 ): Promise<Resultado> {
   if (c.step !== 2 || !c.habit_id.startsWith("bike")) {
     return erro(c, "invalido", "Esse lembrete não aceita ajuste.", "não aceita ajuste", false);
   }
-  return registrarPedal(env, c, minutos, km, p);
+  return registrarPedal(env, c, km > 0 ? km : _minutos, p);
 }
 
 async function pedirAjuste(
@@ -547,9 +513,8 @@ async function pedirAjuste(
   return {
     ok: true,
     tipo: "ajuste_pedido",
-    texto:
-      "Manda os minutos e os km, separados por espaço.\nEx: 35 12\n\nSem os km? Manda só os minutos.",
-    toast: "manda os números",
+    texto: "Manda quantos km você pedalou.\nEx: 5,5",
+    toast: "manda os km",
     editarOriginal: true,
     checkin: c,
   };
@@ -575,9 +540,8 @@ async function numero(
   }
 
   if (c.step === 2 && c.habit_id.startsWith("bike")) {
-    const minutos = valores[0];
-    const km = valores.length > 1 ? valores[1] : 0;
-    return registrarPedal(env, c, minutos, km, p);
+    const km = valores.length > 1 ? valores[1] : valores[0];
+    return registrarPedal(env, c, km, p);
   }
 
   return erro(c, "invalido", "sim ou não", "sim ou não", false);

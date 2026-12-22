@@ -5,6 +5,22 @@ lembretes automáticos ligados e registro livre funcionando. Este arquivo é
 autossuficiente: qualquer assistente consegue continuar daqui sem o histórico
 da conversa.
 
+## Atualização 22/12/2026 — Resumo semanal compartilhável em PNG (client-side)
+
+- **Aba Semana:** removidos o selo `"ainda não enviado"`/`"enviado"` e o aviso
+  `"Envio automático: domingo às ..."`. Adicionados o botão
+  `"Compartilhar resumo da semana"` e a dica discreta `"Melhor compartilhar no domingo"`.
+- **Privacidade:** ao compartilhar, um diálogo com checkboxes permite escolher quais
+  hábitos entram na imagem (preferência de ocultos salva em `habitos.semana_ocultos`).
+- **Novo módulo `pwa/semana-imagem.js`:** gera PNG vertical `1080×1920` via `<canvas>`
+  seguindo o tema ativo (Claro/Escuro), com logo + `"Hábitos"`, pílula do período,
+  título `"Uma semana de evolução"`, frases em primeira pessoa sem `%` nem metas
+  (singular/plural natural), e marca d'água discreta `"Hábitos"`. Usa
+  `navigator.share` com arquivo e fallback para download direto.
+- **Backend `src/resumo.ts`:** `montar()` agora também retorna `itens` estruturados
+  (`dias`, `dias_total`, `sessoes`, `valores`) no `GET /api/semana`, mantendo `texto`.
+- **`sw.js` em `habitos-v33`** (inclui `/semana-imagem.js`).
+
 ## Atualização 22/12/2026 — Backup completo (JSON) em Ajustes
 
 - **Novo módulo `src/backup.ts`:** exportação (`GET /api/backup`) e restauração
